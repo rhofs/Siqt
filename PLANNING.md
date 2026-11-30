@@ -14584,3 +14584,48 @@ Tested: HTTP entries on the local test DB; the sidecar's store → log path end 
 direct connection with a userId context (two paragraphs typed, then a colour → one merged line). **Not
 tested:** a real browser session against the production sidecar (cookie-auth context), the activity
 panel rendering of the new lines, the full-screen preview in a browser.
+
+### 2026-11-30 — chat clipped after a reaction; notifications missed
+
+- **User:** "Når jeg la på en reaction, så går ikke chatten automatisk ned, den clippes. Kan du sjekke
+  at det også går ned når jeg skriver." and "Når man er inne i chatten i en annen fane, og når man er
+  inne i chatten, det burde være noen form for notifikasjon, så man ikke misser. For det er flere
+  ganger vi ikke har fått notifikasjon".
+- **Scroll cause (found by reading):** on desktop `<ChatPanel />` is mounted before any conversation is
+  open, and with no `activeChannelId` it returns early without the list. The three ResizeObserver
+  effects (content growth, composer height, list shrinking) had `[]` / `[isMobile]` deps, so they ran
+  once against null refs and never attached. Anything growing in place — a reaction bar, an image
+  loading — then left the newest message under the composer. New messages were unaffected (their own
+  effect), so "when I write" already scrolled. Fixed: the effects depend on `hasChannel`.
+  The mobile path mounts ChatPanel only with a conversation open, so it was likely not affected.
+- **ChatThreadPanel had no scroll handling at all.** Added the same stick-to-bottom (120px slack,
+  own reply always jumps, ResizeObserver on an inner content div).
+- **"Nye meldinger ↓" pill** in ChatPanel: a message from someone else while you are scrolled up
+  (stickToBottom false) counts up; tapping jumps down; scrolling to the bottom clears it. Count is
+  kept per channel in state (`newBelowFor`), not reset in an effect (lint rule).
+- **Notifications — why they were missed:** the in-app banner came *only* from a push handed over by
+  the service worker to a focused tab, and the system notification only from a working push
+  subscription in that browser. No subscription / dead subscription / late push = nothing but a
+  red count refreshed every 30 s. Thread replies sent no push at all (only mentions).
+- **Built:**
+  - `GET /api/me/chat-activity?since=` — messages for me since the server's last `now` (member, not
+    muted, not mine; thread replies only in threads I started or replied in). `since` older than
+    10 min is clamped; no `since` returns only `now`.
+  - `components/ChatNotifier.tsx` (mounted next to InAppBanner in page.tsx): polls every 10 s and on
+    focus/visibility. Foreground → `siqt-local-notify` → InAppBanner (skipped for the conversation on
+    screen). Background → system notification via the SW registration, **only if this browser has
+    no push subscription** (else push already does it). New activity refetches DMs/channels at once.
+    Tab title "(N) Siqt" (chat unread + unread bell notifications) and `navigator.setAppBadge`.
+  - InAppBanner: a second banner for the same URL within 15 s only updates the text (push and poll
+    both report the same message).
+  - `public/sw.js`: notifications carry `tag: url, renotify: true`.
+  - Thread route POST: push to the root's author and earlier repliers (not muted, not the author,
+    not those a mention already reached), title "<who/#channel> · tråd".
+- **Tested:** the endpoint over HTTP on the test instance (DM with Kari Test, rows inserted as her:
+  main message and thread reply to my root listed, my own not, clamp works, 401 without session),
+  the thread POST path runs without error. **Not tested in a browser:** banners, system
+  notification fallback, title count, the pill, scroll after a reaction, the thread panel scroll.
+- Background tabs: browsers throttle timers (Chrome: about once a minute after 5 min hidden), so the
+  fallback in a long-hidden tab can be up to a minute late. Push remains the fast path.
+- **Not done / ideas:** a sound for new messages; asking for notification permission when it was
+  never granted (Settings has the push toggle); checking production push subscriptions' `lastError`.

@@ -175,6 +175,7 @@ import MentionTextarea from '../components/MentionTextarea';
 import WikiView from '../components/wiki/WikiView';
 import { archivedLast } from '../lib/archivedLast';
 import InAppBanner from '../components/InAppBanner';
+import ChatNotifier from '../components/ChatNotifier';
 import { pickableMembers, taskAudience, taskPickableMembers, workspaceIdForList, workspaceIdForSpace } from '../lib/workspaceMembers';
 import AssigneePicker, { PersonPill } from '../components/AssigneePicker';
 import { suggestTaskAssignees } from '../lib/assigneeSuggestions';
@@ -10669,6 +10670,8 @@ function PageContent() {
           channels"), not the full task/people/space/list index every other screen wants. */}
       {/* Notifications that arrive while the app is open, and taps on system notifications. */}
       <InAppBanner />
+      {/* The app's own watch for new messages, push or no push; and the count in the tab title. */}
+      <ChatNotifier enabled={!!currentUserId} unread={chatUnreadCount + notificationUnread} />
 
       <CommandPalette
         open={commandPaletteOpen}

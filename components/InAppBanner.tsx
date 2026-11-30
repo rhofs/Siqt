@@ -61,8 +61,20 @@ export default function InAppBanner() {
   const timer = useRef<number | null>(null);
 
   useEffect(() => {
+    // The same message can arrive twice: as a push the service worker hands over, and through
+    // ChatNotifier's own poll (components/ChatNotifier.tsx), which exists because push alone missed
+    // messages. The second for the same place within 15 s only updates the text, without sliding
+    // in again or buzzing.
+    const lastShown = new Map<string, number>();
     const show = (title: string, body: string, url: string) => {
       if (isAlreadyShowing(url)) return;
+      const now = Date.now();
+      const repeat = now - (lastShown.get(url) ?? 0) < 15_000;
+      lastShown.set(url, now);
+      if (repeat) {
+        setBanner((b) => (b && b.url === url ? { ...b, title, body } : b));
+        return;
+      }
       counter.current += 1;
       setBanner({ id: counter.current, title, body, url });
       hapticTap();
@@ -100,10 +112,13 @@ export default function InAppBanner() {
       show(d.title, d.body, d.url);
     };
     window.addEventListener('siqt-native-push', onNative);
+    // ChatNotifier: a message the app found on its own, push or no push.
+    window.addEventListener('siqt-local-notify', onNative);
 
     return () => {
       navigator.serviceWorker?.removeEventListener('message', onSwMessage);
       window.removeEventListener('siqt-native-push', onNative);
+      window.removeEventListener('siqt-local-notify', onNative);
       if (timer.current) window.clearTimeout(timer.current);
     };
   }, []);

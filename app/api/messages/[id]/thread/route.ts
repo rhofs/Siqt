@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { notifyChatMentions } from '@/lib/mentionRecipients';
+import { sendPushToUser } from '@/lib/push';
+import { mentionsToPlainText } from '@/lib/mentions';
+import { chatUrl } from '@/lib/pushTargets';
 import { prisma, publicUserSelect } from '@/lib/prisma';
 import { getCurrentUserId } from '@/lib/auth/session';
 import { ensureChannelAccess } from '@/lib/auth/chatAccess';
@@ -95,13 +98,37 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   // Threads never notified anyone about anything, mentions included — a thread reply had no mention
   // picker to type one with. It has the main feed's composer now, so it gets the main feed's mention
-  // notifications too. No ordinary "new reply" push is added here: threads have never had one.
-  await notifyChatMentions({
+  // notifications too.
+  const mentioned = await notifyChatMentions({
     channel,
     body: reply.body ?? '',
     actorId: userId,
     actorName: reply.author?.name ?? 'Someone',
-  }).catch(() => {});
+  }).catch(() => new Set<string>());
+
+  // And a push for a reply to the people in the thread — whoever started it and whoever has replied
+  // in it — the way Slack does. Threads had none, so a reply to your message went unnoticed unless
+  // you happened to open the thread: part of "det er flere ganger vi ikke har fått notifikasjon"
+  // (2026-11-30). Muted members, the author and anyone the mention above already reached are left
+  // out, as in the main feed's POST. The in-app poll (app/api/me/chat-activity) uses the same rule.
+  void (async () => {
+    const earlier = await prisma.chatMessage.findMany({ where: { threadRootId: rootId }, select: { authorId: true }, distinct: ['authorId'] });
+    const people = new Set([root.authorId, ...earlier.map((m) => m.authorId)].filter((id): id is string => !!id && id !== userId));
+    if (people.size === 0) return;
+    const members = await prisma.chatChannelMember.findMany({
+      where: { channelId: root.channelId, userId: { in: [...people] }, muted: false },
+      select: { userId: true },
+    });
+    const isDm = channel.type === 'dm' || channel.type === 'group_dm';
+    const who = reply.author?.name ?? 'Someone';
+    const title = `${isDm ? who : `#${channel.name}`} · tråd`;
+    const text = mentionsToPlainText(reply.body ?? '').trim() || (attachments.length ? '📎 Attachment' : '');
+    const body = isDm ? text : `${who}: ${text}`;
+    for (const m of members) {
+      if (mentioned.has(m.userId)) continue;
+      sendPushToUser(m.userId, { title, body, url: chatUrl(root.channelId) }).catch(() => {});
+    }
+  })().catch(() => {});
 
   return NextResponse.json(reply);
 }

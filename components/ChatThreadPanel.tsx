@@ -81,6 +81,37 @@ export default function ChatThreadPanel({
   const [dragActive, setDragActive] = useState(false);
   const dragCounterRef = useRef(0);
 
+  // Follows the newest reply, like the main feed (ChatPanel): the thread had no scroll handling at
+  // all, so a new reply or a reaction on the last one grew the list below the fold (2026-11-30).
+  // Sticks only while the reader is near the bottom; your own reply always goes there.
+  const threadScrollRef = useRef<HTMLDivElement | null>(null);
+  const threadContentRef = useRef<HTMLDivElement | null>(null);
+  const threadStickRef = useRef(true);
+  const handleThreadScroll = () => {
+    const el = threadScrollRef.current;
+    if (el) threadStickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  };
+  useEffect(() => {
+    threadStickRef.current = true;
+  }, [rootMessage.id]);
+  const lastReply = replies[replies.length - 1];
+  useEffect(() => {
+    const el = threadScrollRef.current;
+    if (!el) return;
+    if (lastReply?.authorId === currentUserId) threadStickRef.current = true;
+    if (threadStickRef.current) el.scrollTop = el.scrollHeight;
+  }, [lastReply?.id, lastReply?.authorId, currentUserId]);
+  useEffect(() => {
+    const el = threadScrollRef.current;
+    const content = threadContentRef.current;
+    if (!el || !content) return;
+    const observer = new ResizeObserver(() => {
+      if (threadStickRef.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     fetchThread(rootMessage.id);
     setReplyTarget(null);
@@ -194,7 +225,8 @@ export default function ChatThreadPanel({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-3 pb-2" onClick={() => setHeldReplyId(null)}>
+      <div ref={threadScrollRef} onScroll={handleThreadScroll} className="flex-1 overflow-y-auto overscroll-contain pb-2" onClick={() => setHeldReplyId(null)}>
+      <div ref={threadContentRef} className="space-y-3">
         {/* Root message, compact — same shape as a "rest of run" row in the main feed. */}
         <div className="flex items-start gap-2">
           {rootMessage.author ? (
@@ -265,6 +297,7 @@ export default function ChatThreadPanel({
             />
           </div>
         ))}
+      </div>
       </div>
 
       {replyTarget && (

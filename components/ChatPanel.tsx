@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Send, Reply, Trash2, X, MessagesSquare, Paperclip, Smile, SmilePlus, FileText, Download, UploadCloud } from 'lucide-react';
+import { Send, Reply, Trash2, X, MessagesSquare, Paperclip, Smile, SmilePlus, FileText, Download, UploadCloud, ArrowDown } from 'lucide-react';
 import { useChatStore, type ChatMessage, type ChatAttachment, type ChatReaction, type ChatDMMember } from '../store/useChatStore';
 import { useSessionStore } from '../store/useSessionStore';
 import { dateKey } from '../lib/navUrl';
@@ -240,10 +240,25 @@ export default function ChatPanel() {
   // at the oldest message in it and sending one put your own reply out of sight below the fold.
   // Reported as two bugs, but they are one missing piece.
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Whether the list is rendered at all (see the early return for no open conversation). The effects
+  // that attach observers to it depend on this so they attach once it exists.
+  const hasChannel = !!activeChannelId;
   // Whether to follow new messages. Set from the scroll position, so someone reading back through
   // history is not yanked to the bottom every time a message arrives — the single most irritating
   // way to get this wrong.
   const stickToBottomRef = useRef(true);
+  // Messages from others that arrived while you were reading further up, shown as a "Nye meldinger"
+  // button over the composer. Without it nothing said anything had come in — the list stays where you
+  // are reading, on purpose, so a new message landed silently below the fold: half of "når man er
+  // inne i chatten … det burde være noen form for notifikasjon" (2026-11-30).
+  // Kept with the conversation it counts for, so opening another one starts at none.
+  const [newBelowFor, setNewBelowFor] = useState<{ channelId: string | null; n: number }>({ channelId: null, n: 0 });
+  const newBelow = newBelowFor.channelId === activeChannelId ? newBelowFor.n : 0;
+  const setNewBelow = (update: number | ((n: number) => number)) =>
+    setNewBelowFor((prev) => {
+      const current = prev.channelId === activeChannelId ? prev.n : 0;
+      return { channelId: activeChannelId, n: typeof update === 'function' ? update(current) : update };
+    });
   // Reset per conversation: the first render with messages in a newly-opened channel jumps instantly
   // (no smooth scroll — an animated scroll through a long history on open looks like a glitch).
   const initialJumpDoneRef = useRef(false);
@@ -264,6 +279,7 @@ export default function ChatPanel() {
     const el = scrollRef.current;
     if (!el) return;
     stickToBottomRef.current = true;
+    setNewBelow(0);
     el.scrollTop = el.scrollHeight;
     requestAnimationFrame(() => {
       el.scrollTop = el.scrollHeight;
@@ -291,6 +307,7 @@ export default function ChatPanel() {
       // scrolls if you were already at the bottom.
       if (last.authorId === currentUserId) jumpToBottom();
       else if (stickToBottomRef.current) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      else setNewBelow((n) => n + 1);
     }
     lastMessageIdRef.current = last?.id ?? null;
   }, [messages, currentUserId]);
@@ -301,6 +318,7 @@ export default function ChatPanel() {
     const el = scrollRef.current;
     if (!el) return;
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (stickToBottomRef.current) setNewBelow(0);
   };
 
   // Stay pinned to the bottom while the content is still growing.
@@ -337,7 +355,7 @@ export default function ChatPanel() {
     observer.observe(el);
     setComposerHeight(el.offsetHeight);
     return () => observer.disconnect();
-  }, [isMobile]);
+  }, [isMobile, hasChannel]);
   useEffect(() => {
     const content = contentRef.current;
     const el = scrollRef.current;
@@ -350,7 +368,12 @@ export default function ChatPanel() {
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+    // hasChannel, not []: on desktop this panel is mounted before any conversation is open, and the
+    // early return below renders no list then, so an effect run once on mount found no element and
+    // never watched anything. Nothing growing in place — a reaction, an image loading — then scrolled
+    // the list, and the newest message ended up cut off below the composer: "Når jeg la på en
+    // reaction, så går ikke chatten automatisk ned, den clippes" (2026-11-30).
+  }, [hasChannel]);
   // Opening the keyboard jumps to the newest message.
   //
   // Making room for the keyboard is not the same as showing what it covers: the padding added above
@@ -414,7 +437,7 @@ export default function ChatPanel() {
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [hasChannel]);
 
   // Has this conversation ever finished loading? Cached messages render instantly on a second
   // visit; the very first open genuinely has nothing to show yet, and the difference matters
@@ -776,6 +799,16 @@ export default function ChatPanel() {
           looks clipped no matter how transparent the bar is, while text fading into one reads as
           continuing. Desktop keeps the plain column — it has the room, and a floating bar over a
           wide panel is just a bar with a gap behind it. */}
+      {newBelow > 0 && (
+        <button
+          onClick={jumpToBottom}
+          className="absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-[12px] font-medium px-3 py-1.5 shadow-lg cursor-pointer"
+          style={{ bottom: composerHeight + (isMobile ? keyboardOverlap : 0) + 12 }}
+        >
+          <ArrowDown className="w-3.5 h-3.5" />
+          {newBelow === 1 ? '1 ny melding' : `${newBelow} nye meldinger`}
+        </button>
+      )}
       <div
         ref={composerRef}
         className={

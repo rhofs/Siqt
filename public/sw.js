@@ -25,7 +25,10 @@ self.addEventListener('push', (event) => {
         focused.postMessage({ type: 'siqt-push', title, body: data.body || '', url });
         return;
       }
-      return self.registration.showNotification(title, { body: data.body || '', data: { url } });
+      // Tagged by where it points, so the app's own fallback notification for the same message
+      // (components/ChatNotifier.tsx) replaces this one instead of stacking a second; renotify so a
+      // new message in the same conversation still sounds.
+      return self.registration.showNotification(title, { body: data.body || '', data: { url }, tag: url, renotify: true });
     })
   );
 });

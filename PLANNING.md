@@ -14649,3 +14649,18 @@ panel rendering of the new lines, the full-screen preview in a browser.
   served (200 application/pdf) → foreign url rejected (400) → delete → both activity lines.
   **Not seen in a browser.** Activity panel does not refresh live after attaching (it fetches on open).
 - **Backup:** Robin approved deleting the oldest backup (`before-2026-10-13-round-A`); new backup `before-2026-12-01-event-attachments` (912 MB, successful). Still 10/10 slots used.
+
+### 2026-12-01 (continued) — paste pictures into an event
+
+- **User:** "Det funker! Men, kan vi også ha at vi kan copy paste inn i beskrivelsen på events i
+  planner? Bilder altså. I tillegg" (the message ends there — possibly something more was coming).
+- **Decision:** the event description stays a plain textarea. It is what Google Calendar sync sends
+  as the event's description, which cannot hold an image, and turning it into a rich Doc like the
+  task description is a much bigger change. Instead a paste that carries files, anywhere in the
+  event window (description included), attaches them as event files. A screenshot ("image.png")
+  is renamed "Innlimt bilde <dato tid>.png". Text pastes are untouched.
+- Image attachments now show as a 3-column thumbnail grid (click → preview, hover → remove); other
+  files stay a list. The description placeholder mentions pasting.
+- Typechecked and linted; **not tried in a browser** (paste needs a real clipboard). Web-only.
+- If Robin wants the picture *inside* the text, the option is a rich-text description for events
+  (a Doc, like tasks) with a plain-text copy for Google — not built, not yet discussed.

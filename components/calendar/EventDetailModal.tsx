@@ -240,7 +240,7 @@ export default function EventDetailModal({ event, workspaces, users, currentUser
               value={event.description ?? ''}
               onChange={(e) => onUpdate({ description: e.target.value || null })}
               rows={3}
-              placeholder="Add a description..."
+              placeholder="Add a description... (paste a picture to attach it)"
               className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-3 py-2 text-xs text-app-strong focus:outline-none focus:border-blue-500 resize-none"
             />
           </div>

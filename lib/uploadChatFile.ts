@@ -8,7 +8,7 @@ export async function uploadChatFile(
   file: File,
   // Which folder under public/uploads the file lands in, and which allowlist the route applies.
   // Chat and task attachments share both; the separation is only so the files are not one heap.
-  context: 'chat' | 'task' = 'chat'
+  context: 'chat' | 'task' | 'event' = 'chat'
 ): Promise<{ url: string; fileName: string; byteSize: number; kind: 'image' | 'file' }> {
   const formData = new FormData();
   formData.append('file', file);

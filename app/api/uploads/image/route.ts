@@ -46,12 +46,12 @@ const ALLOWED_FILE_TYPES: Record<string, string> = {
 // Allowlisted, never taken as an arbitrary client-supplied path segment — this determines a real
 // filesystem directory under public/uploads/, so anything not in this list is rejected outright
 // rather than sanitized-and-allowed.
-const ALLOWED_CONTEXTS = new Set(['docs', 'chat', 'task']);
+const ALLOWED_CONTEXTS = new Set(['docs', 'chat', 'task', 'event']);
 // Non-image files are for chat, task attachments and — since docs got file chips
 // (lib/collab/fileAttachmentNode.ts) — docs. The allowlist of types and the size caps are shared
 // deliberately: a file is a file, and two sets of rules for the same upload is how one of them ends
 // up more permissive by accident.
-const CONTEXTS_ALLOWING_FILES = new Set(['chat', 'task', 'docs']);
+const CONTEXTS_ALLOWING_FILES = new Set(['chat', 'task', 'docs', 'event']);
 
 // Local-disk upload, shared by Docs (QA backlog #5, images only) and Chat (Phase 6 images, this
 // pass's generic files). Files land under public/uploads/<context> (served statically by Next,

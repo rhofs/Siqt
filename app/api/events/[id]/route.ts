@@ -24,7 +24,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const event = await prisma.event.update({
       where: { id },
       data: { deletedAt: null },
-      include: { assignees: { select: publicUserSelect } },
+      include: { attachments: { include: { uploadedBy: { select: publicUserSelect } }, orderBy: { createdAt: 'asc' } }, assignees: { select: publicUserSelect } },
     });
     // Best-effort re-create on Google for every current assignee (the delete below removed
     // their copies too) — if a stored googleEventId is now stale for some other reason,
@@ -93,7 +93,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const event = await prisma.event.update({
     where: { id },
     data,
-    include: { assignees: { select: publicUserSelect } },
+    include: { attachments: { include: { uploadedBy: { select: publicUserSelect } }, orderBy: { createdAt: 'asc' } }, assignees: { select: publicUserSelect } },
   });
 
   // Same "diff old vs. new, log what actually changed" shape as PATCH /api/tasks/[id]/route.ts —

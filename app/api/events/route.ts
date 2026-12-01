@@ -25,7 +25,7 @@ export async function GET(req: Request) {
       // workspace's own and always shows.
       ...(includeArchivedSpaces(req) ? {} : { OR: [{ spaceId: null }, { space: { archived: false } }] }),
     },
-    include: { assignees: { select: publicUserSelect }, googleSyncs: { select: { userId: true } } },
+    include: { attachments: { include: { uploadedBy: { select: publicUserSelect } }, orderBy: { createdAt: 'asc' } }, assignees: { select: publicUserSelect }, googleSyncs: { select: { userId: true } } },
     orderBy: { startDate: 'asc' },
   });
 
@@ -65,7 +65,7 @@ export async function POST(req: Request) {
       recurrence: normalizeRecurrence(body.recurrence),
       ...(assigneeIds.length ? { assignees: { connect: assigneeIds.map((id) => ({ id })) } } : {}),
     },
-    include: { assignees: { select: publicUserSelect } },
+    include: { attachments: { include: { uploadedBy: { select: publicUserSelect } }, orderBy: { createdAt: 'asc' } }, assignees: { select: publicUserSelect } },
   });
 
   // Fire-and-forget — never blocks the response, and is a silent no-op for any assignee who

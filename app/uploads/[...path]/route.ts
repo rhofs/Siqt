@@ -20,7 +20,7 @@ import { getCurrentUserId } from '@/lib/auth/session';
 // rule — what may be written, and what may be read back — and 'task' was added to the first and not
 // the second, so task attachments uploaded fine and then 404'd on every open. Nothing links the two
 // lists; if a fourth context ever appears, it appears here too.
-const ALLOWED_CONTEXTS = new Set(['docs', 'chat', 'task']);
+const ALLOWED_CONTEXTS = new Set(['docs', 'chat', 'task', 'event']);
 
 // uuid.ext, matching exactly what the upload route generates. Anything else is refused outright
 // rather than sanitized: the filename is machine-generated, so there is no legitimate shape other

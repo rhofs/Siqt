@@ -93,6 +93,8 @@ export type Task = PrismaTask & {
 // creates a Task row (no required Space/Folder/List). See prisma/schema.prisma's own comment on
 // why this is a standalone model rather than a Task variant.
 export type Event = PrismaEvent & {
+  // Files on the event (EventAttachment, 2026-12-01) — the same shape as a task's.
+  attachments?: TaskAttachment[];
   assignees: AppUser[];
   // Which of this Event's assignees currently have their own Google Calendar copy — per-user
   // now (see EventGoogleSync in schema.prisma), not a single "owner." The UI only needs to know
@@ -689,6 +691,8 @@ interface TaskStore {
   applyTemplateToTask: (templateId: string, taskId: string, opts?: { replace?: boolean }) => Promise<void>;
   addTaskAttachment: (taskId: string, file: File) => Promise<void>;
   removeTaskAttachment: (taskId: string, attachmentId: string) => Promise<void>;
+  addEventAttachment: (eventId: string, file: File) => Promise<void>;
+  removeEventAttachment: (eventId: string, attachmentId: string) => Promise<void>;
   deleteList: (spaceId: string, listId: string) => Promise<void>;
   // Non-destructive, independent of deleteList/Trash — cascades to every Task inside (see
   // lib/archiveCascade.ts). `archived: false` restores.
@@ -2886,6 +2890,28 @@ export const useTaskStore = create<TaskStore>((set, get) => {
           t.id === taskId ? { ...t, attachments: [...(t.attachments ?? []), attachment] } : t
         ),
       }));
+    },
+
+    // An event's files — the same upload-then-record flow as a task's (addTaskAttachment above).
+    addEventAttachment: async (eventId, file) => {
+      const uploaded = await uploadChatFile(file, 'event');
+      const res = await fetch(`/api/events/${eventId}/attachments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(uploaded),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not attach the file');
+      const attachment = await res.json();
+      set((state) => ({
+        events: state.events.map((e) => (e.id === eventId ? { ...e, attachments: [...(e.attachments ?? []), attachment] } : e)),
+      }));
+    },
+
+    removeEventAttachment: async (eventId, attachmentId) => {
+      set((state) => ({
+        events: state.events.map((e) => (e.id === eventId ? { ...e, attachments: (e.attachments ?? []).filter((a) => a.id !== attachmentId) } : e)),
+      }));
+      await fetch(`/api/events/${eventId}/attachments?attachmentId=${encodeURIComponent(attachmentId)}`, { method: 'DELETE' });
     },
 
     removeTaskAttachment: async (taskId, attachmentId) => {

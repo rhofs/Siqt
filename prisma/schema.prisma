@@ -6,11 +6,11 @@ datasource db {
   // DATABASE_URL is set in .env.local for local dev (still "file:./dev.db", zero change in
   // practice) and should be set to something like "file:./siqt.db" (or a persistent-volume path)
   // in production.
-  url = env("DATABASE_URL")
+  url      = env("DATABASE_URL")
 }
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
   // "native" covers whatever platform actually runs `prisma generate` (Windows locally, or
   // whatever the install container is). linux-musl-openssl-3.0.x is added explicitly for the
   // Pterodactyl production deploy — its runtime image (ghcr.io/pterodactyl/yolks:nodejs_20) is
@@ -22,70 +22,70 @@ generator client {
 
 // 1. Øverste beholder
 model Workspace {
-  id              String   @id @default(uuid())
-  name            String
-  messageOfTheDay String?  @map("message_of_the_day")
+  id                    String                @id @default(uuid())
+  name                  String
+  messageOfTheDay       String?               @map("message_of_the_day")
   // A more "official" creation step (backlog #2) than a bare name field — captured up front,
   // shown back in Workspace Settings. workEmail is never verified (no email-sending
   // infrastructure exists in this app) — plain metadata, not a real ownership/domain check.
-  orgType         String?  @map("org_type") // 'company' | 'personal_project'
-  workEmail       String?  @map("work_email")
+  orgType               String?               @map("org_type") // 'company' | 'personal_project'
+  workEmail             String?               @map("work_email")
   // The workspace's own identity, shown as its mark in the mobile header and anywhere two
   // workspaces have to be told apart at a glance. Null means "no colour chosen" and falls back to
   // the app accent — which is what every workspace looked like before this existed, and the reason
   // the mark was useless as identification once it moved somewhere prominent.
-  color           String?
+  color                 String?
   // Uploaded logo, stored the same way user avatars are (a path under /uploads). Null falls back to
   // the first letter of the name on `color`, which is the whole identity for a workspace that has
   // not uploaded anything — and for most of them that is enough.
-  avatarUrl       String?  @map("avatar_url")
+  avatarUrl             String?               @map("avatar_url")
   // The status set a new Space starts with: a StatusTemplate id, or a built-in one's 'builtin:<key>'
   // (lib/statusTemplates.ts). Null = the built-in default four.
-  defaultStatusTemplate String? @map("default_status_template")
-  statusTemplates StatusTemplate[]
+  defaultStatusTemplate String?               @map("default_status_template")
+  statusTemplates       StatusTemplate[]
   // Whether the built-in status templates have been copied in as this workspace's own rows — done
   // the first time its templates are listed, so they can be deleted like any other ("De kan godt være
   // standard i starten på nye workspaces, men vi har lyst til å kunne slette de").
-  statusTemplatesSeeded Boolean @default(false) @map("status_templates_seeded")
-  spaces          Space[]
-  rooms           Room[]
-  events          Event[]
-  chatChannels    ChatChannel[]
+  statusTemplatesSeeded Boolean               @default(false) @map("status_templates_seeded")
+  spaces                Space[]
+  rooms                 Room[]
+  events                Event[]
+  chatChannels          ChatChannel[]
   // Explicit join model, not a plain implicit M2M like Task.assignees/User.tasks below — this one
   // needs to carry a role tier (owner/admin/member) per membership row, which an implicit M2M
   // can't do. A workspace with exactly one member is still what "private" means in this app:
   // nobody else is ever a member, so nothing scoped under it is ever returned to anyone else's
   // GET /api/tasks etc.
-  memberships     WorkspaceMembership[]
-  templates       Template[]
+  memberships           WorkspaceMembership[]
+  templates             Template[]
 
   // The workspace's Wiki: its pages are ordinary Doc rows (wikiWorkspaceId below), so they share the
   // doc editor, live collaboration and the backups. Chapters are the top-level pages (parentId null),
   // pages sit under a chapter via Doc.parentId, both ordered by Doc.order.
-  wikiPages          Doc[]   @relation("WikiPages")
+  wikiPages           Doc[]                         @relation("WikiPages")
   // Whether this workspace uses the Wiki at all. Off by default — "ikke alle vil ha det" — and
   // switched on by an owner or admin in workspace settings. Off hides it everywhere and closes its
   // API, but keeps any pages: turning it back on brings the wiki back as it was.
-  wikiEnabled        Boolean @default(false) @map("wiki_enabled")
+  wikiEnabled         Boolean                       @default(false) @map("wiki_enabled")
   // Who may edit the wiki besides owners and admins (who always can): the same {type:'user'|'role',
   // id} list accessJson uses everywhere else, read with the same parser (lib/auth/visibility.ts).
-  wikiEditorsJson    String  @default("[]") @map("wiki_editors_json")
+  wikiEditorsJson     String                        @default("[]") @map("wiki_editors_json")
   // Where "Report a bug" / "Request a feature" in the wiki's quick links create their task. Null
   // until an admin picks one; the buttons say so rather than failing.
-  wikiFeedbackListId String? @map("wiki_feedback_list_id")
-  roles           Role[]
-  invites         WorkspaceInvite[]
-  memberInvites   WorkspaceMemberInvite[]
+  wikiFeedbackListId  String?                       @map("wiki_feedback_list_id")
+  roles               Role[]
+  invites             WorkspaceInvite[]
+  memberInvites       WorkspaceMemberInvite[]
   // The one auto-created single-member workspace behind the sidebar's private "My tasks" list —
   // distinguishes it from any other single-member workspace a user creates by hand via the
   // normal switcher (which should still show up there; this one deliberately doesn't).
-  isPersonal      Boolean  @default(false) @map("is_personal")
+  isPersonal          Boolean                       @default(false) @map("is_personal")
   // Unique per user — makes find-or-create atomic via a single upsert (POST
   // /api/workspaces/personal) instead of a separate findFirst-then-create, which raced under
   // React Strict Mode's dev-mode double-invoke (two near-simultaneous requests both saw "no
   // existing personal workspace" and both created one). Null for every non-personal workspace.
-  personalOwnerId String?  @unique @map("personal_owner_id")
-  createdAt       DateTime @default(now()) @map("created_at")
+  personalOwnerId     String?                       @unique @map("personal_owner_id")
+  createdAt           DateTime                      @default(now()) @map("created_at")
   userGoogleCalendars UserWorkspaceGoogleCalendar[]
 }
 
@@ -156,10 +156,10 @@ model Template {
   workspaceId String    @map("workspace_id")
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
-  name String
+  name        String
   // 'task' | 'doc'. A string rather than an enum so a third kind is a write site, not a migration —
   // the same call made for Notification.type.
-  kind String
+  kind        String
   // The snapshot. Shape depends on kind; see lib/templates.ts, which is the only place that reads
   // or writes it.
   payloadJson String @map("payload_json")
@@ -263,12 +263,12 @@ model Connection {
 // detects the reverse row already exists and auto-accepts both immediately — mirrors real
 // friend-request UX (mutual add = instant friends, no redundant double-confirm).
 model ConnectionRequest {
-  id          String   @id @default(uuid())
-  fromUserId  String   @map("from_user_id")
-  fromUser    User     @relation("ConnectionRequestsSent", fields: [fromUserId], references: [id], onDelete: Cascade)
-  toUserId    String   @map("to_user_id")
-  toUser      User     @relation("ConnectionRequestsReceived", fields: [toUserId], references: [id], onDelete: Cascade)
-  createdAt   DateTime @default(now()) @map("created_at")
+  id         String   @id @default(uuid())
+  fromUserId String   @map("from_user_id")
+  fromUser   User     @relation("ConnectionRequestsSent", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUserId   String   @map("to_user_id")
+  toUser     User     @relation("ConnectionRequestsReceived", fields: [toUserId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now()) @map("created_at")
 
   @@unique([fromUserId, toUserId])
 }
@@ -311,53 +311,53 @@ model Room {
 
 // 2. Avdelinger
 model Space {
-  id            String        @id @default(uuid())
-  name          String
-  color         String        @default("#3B82F6")
+  id                 String        @id @default(uuid())
+  name               String
+  color              String        @default("#3B82F6")
   // Independent from `color` above — colors the sidebar name text specifically; the icon/dot
   // keeps using `color` alone. Null falls back to `color`.
-  textColor     String?       @map("text_color")
+  textColor          String?       @map("text_color")
   // Same nullable lucide-icon-name shape as Folder.icon/List.icon below (FOLDER_ICON_MAP in
   // components/FolderTree.tsx maps the string to a component) — null means "no icon chosen yet,"
   // rendered as today's plain color dot instead. Personalizing a Space before this was just typing
   // an emoji into its name; this is the real, dedicated field.
-  icon          String?
-  order         Int           @default(0)
-  description   String?
-  coverImageUrl String?       @map("cover_image_url")
-  deletedAt     DateTime?     @map("deleted_at")
+  icon               String?
+  order              Int           @default(0)
+  description        String?
+  coverImageUrl      String?       @map("cover_image_url")
+  deletedAt          DateTime?     @map("deleted_at")
   // Put away, not deleted — a finished show, an old season. An archived Space and everything in it
   // is left out of what the server sends (sidebar, Everything, Planner, My Tasks, mentions, search,
   // pickers) unless the viewer has "Archived spaces" switched on, which brings it all back to browse.
   // Nothing inside is touched, so unarchiving restores it exactly.
-  archived      Boolean       @default(false)
+  archived           Boolean       @default(false)
   // What tapping a task's circle does in this Space: 'close' closes (archives) the task at once, the
   // circle's original behaviour; anything else — 'menu', and the legacy 'archive' / 'status' every
   // Space already holds — opens the status menu. Briefly retired on 2026-10-06 and brought back the
   // same day as the "gamle stilen" toggle; reading every old value as "menu" kept today's behaviour
   // without a data migration.
-  checkMode     String        @default("archive") @map("check_mode")
+  checkMode          String        @default("archive") @map("check_mode")
   // Strike through the title of a task whose status is a done one.
-  strikeDone    Boolean       @default(false) @map("strike_done")
+  strikeDone         Boolean       @default(false) @map("strike_done")
   // When the last subtask of a task lands in a done or closed status, the task itself moves to its
   // first done status (lib/autoCompleteParent.ts). On unless turned off in "Edit statuses".
-  autoCompleteParent Boolean  @default(true) @map("auto_complete_parent")
+  autoCompleteParent Boolean       @default(true) @map("auto_complete_parent")
   // Whether this Space's tasks show in the Planner when neither the task nor its List says
   // otherwise (Task.showInPlanner, List.plannerDefault). "Edit Space" → Planner.
-  plannerDefault Boolean      @default(true) @map("planner_default")
-  workspaceId   String        @map("workspace_id")
-  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  folders       Folder[]
-  lists         List[]
-  statuses      Status[]
-  customFields  CustomField[]
-  docFolders    DocFolder[]
-  docs          Doc[]
+  plannerDefault     Boolean       @default(true) @map("planner_default")
+  workspaceId        String        @map("workspace_id")
+  workspace          Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  folders            Folder[]
+  lists              List[]
+  statuses           Status[]
+  customFields       CustomField[]
+  docFolders         DocFolder[]
+  docs               Doc[]
   // A Planner Event optionally links here for color-coding only — never required, unlike List/Doc
   // which genuinely live inside a Space. Deleting a Space un-links its Events (SetNull on the
   // Event side) rather than deleting them.
-  events        Event[]
-  chatChannels  ChatChannel[]
+  events             Event[]
+  chatChannels       ChatChannel[]
   // Independent per-level private access (Space/Folder/List/Task each have this same pair) — a
   // private item is visible only to the workspace's Owner/Admins plus whoever accessJson grants.
   // Defaults keep every existing row (and every new one until someone opts in) fully open, same
@@ -366,9 +366,9 @@ model Space {
   // user/role id left behind after a deletion is harmless here for the same reason @mentions
   // already tolerate dangling targets (falls back to "not visible to anyone but Owner/Admin,"
   // never a crash).
-  isPrivate     Boolean       @default(false) @map("is_private")
-  accessJson    String        @default("[]") @map("access_json")
-  createdAt     DateTime      @default(now()) @map("created_at")
+  isPrivate          Boolean       @default(false) @map("is_private")
+  accessJson         String        @default("[]") @map("access_json")
+  createdAt          DateTime      @default(now()) @map("created_at")
 }
 
 // 3. Valgfritt mellomnivå (Mappe) — kan nøstes vilkårlig dypt i seg selv
@@ -397,29 +397,29 @@ model Folder {
 
 // 4. Endestasjon for oppgaver (Lister)
 model List {
-  id           String        @id @default(uuid())
-  name         String
+  id                 String        @id @default(uuid())
+  name               String
   // This List's own statuses, when it has chosen custom ones (Status.listId); empty = the Space's.
-  statuses     Status[]
-  color        String?
+  statuses           Status[]
+  color              String?
   // Independent from `color` above — colors the sidebar name text specifically; the icon/dot
   // keeps using `color` alone. Null falls back to `color`, so nothing changes for existing rows.
-  textColor    String?       @map("text_color")
-  icon         String?
-  deletedAt    DateTime?     @map("deleted_at")
+  textColor          String?       @map("text_color")
+  icon               String?
+  deletedAt          DateTime?     @map("deleted_at")
   // Non-destructive "get this out of the way without deleting it" — independent of deletedAt
   // (Trash). Cascades to every Task/subtask inside on archive/restore (lib/archiveCascade.ts).
-  archived     Boolean       @default(false)
-  spaceId      String        @map("space_id")
-  space        Space         @relation(fields: [spaceId], references: [id], onDelete: Cascade)
-  folderId     String?       @map("folder_id")
-  folder       Folder?       @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  archived           Boolean       @default(false)
+  spaceId            String        @map("space_id")
+  space              Space         @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  folderId           String?       @map("folder_id")
+  folder             Folder?       @relation(fields: [folderId], references: [id], onDelete: Cascade)
   // Set when the List was made from a Doc's task-list block ("New List" there): it belongs to that
   // Doc and lives only inside it — the sidebar, Space home and List pickers leave it out ("den skal jo
   // kun være i docen"). Its tasks are ordinary tasks (My Tasks, Planner, the modal). A plain id, no
   // relation: deleting the Doc should not take the tasks with it.
-  docId        String?       @map("doc_id")
-  order        Int           @default(0)
+  docId              String?       @map("doc_id")
+  order              Int           @default(0)
   // Which columns this List's board shows, as a JSON array of column keys ("status", "assignee",
   // "startDate", "dueDate", and a CustomField id for each custom column). Null means "never
   // configured" and falls back to the app's default four — which is what every existing List is.
@@ -429,7 +429,7 @@ model List {
   // being reinstalled, which takes every trace of local storage with it. A shared setting also
   // means a custom field someone adds to a List is visible to the people they added it for, rather
   // than to whoever happens to switch it on again on each device.
-  visibleColumnsJson String? @map("visible_columns_json")
+  visibleColumnsJson String?       @map("visible_columns_json")
   // The same view config, second half: each column's width in pixels, as a JSON object keyed by
   // column key ("name" plus the same keys visibleColumnsJson uses). Null falls back to the app's
   // defaults.
@@ -439,31 +439,31 @@ model List {
   // app is reinstalled, and for everyone on every device. localStorage answers none of those three
   // beyond the first, and a second storage mechanism sitting beside visibleColumnsJson would be one
   // more pair of places to drift apart.
-  columnWidthsJson String? @map("column_widths_json")
+  columnWidthsJson   String?       @map("column_widths_json")
   // The third part of the same view config: which column this List is sorted by and in which
   // direction, as `{"by":"name","order":"asc"}`. `by: "none"` is manual order — the sequence set by
   // dragging — and is what a List has until someone clicks a header.
   //
   // Stored for the same reason as the other two: a chosen sort is part of "the layout we chose", and
   // it was the one piece still living in nothing but component state, so it reset on every load.
-  sortJson String? @map("sort_json")
+  sortJson           String?       @map("sort_json")
   // The Planner default for this List's tasks; null = the Space's (Space.plannerDefault). A List that
   // says otherwise wins. "Edit List" → Planner.
-  plannerDefault Boolean? @map("planner_default")
+  plannerDefault     Boolean?      @map("planner_default")
   // The task circle and strike-through for this List's tasks, when its own "Edit statuses" window chose
   // differently from its Space (Space.checkMode / Space.strikeDone); null = the Space's. These used to
   // be the Space's only, so changing them in a List's window changed every List in the Space: "Når jeg
   // endrer på 'Edit statuses' på en list endres det på alle lists i samme space" (2026-10-21).
-  checkMode  String?  @map("check_mode")
-  strikeDone Boolean? @map("strike_done")
+  checkMode          String?       @map("check_mode")
+  strikeDone         Boolean?      @map("strike_done")
   // This List's own choice for Space.autoCompleteParent; null = the Space's.
-  autoCompleteParent Boolean? @map("auto_complete_parent")
-  tasks        Task[]
-  customFields CustomField[]
+  autoCompleteParent Boolean?      @map("auto_complete_parent")
+  tasks              Task[]
+  customFields       CustomField[]
   // See Space.isPrivate/accessJson above — same shape, independent at this level.
-  isPrivate    Boolean       @default(false) @map("is_private")
-  accessJson   String        @default("[]") @map("access_json")
-  createdAt    DateTime      @default(now()) @map("created_at")
+  isPrivate          Boolean       @default(false) @map("is_private")
+  accessJson         String        @default("[]") @map("access_json")
+  createdAt          DateTime      @default(now()) @map("created_at")
 }
 
 // A saved set of statuses, offered in a Space's Edit statuses window ("Save as template"; ClickUp's
@@ -516,43 +516,43 @@ model Status {
 
 // 6. Egendefinerte felt/kolonner per Space
 model CustomField {
-  id        String   @id @default(uuid())
-  name      String
-  type      String
-  options   String   @default("[]")
-  spaceId   String   @map("space_id")
-  space     Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  id            String   @id @default(uuid())
+  name          String
+  type          String
+  options       String   @default("[]")
+  spaceId       String   @map("space_id")
+  space         Space    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   // Null = Space-wide (every existing field, and any created with no single List selected).
   // Set = only that List's own task table shows this column — a field created while exactly one
   // List is active from now on. Deliberately not a backfill/migration of existing rows.
-  listId    String?  @map("list_id")
-  list      List?    @relation(fields: [listId], references: [id], onDelete: Cascade)
+  listId        String?  @map("list_id")
+  list          List?    @relation(fields: [listId], references: [id], onDelete: Cascade)
   // Date fields only: what a date that has passed means. Null / "deadline" = red once passed, like
   // Due. "event" = green once passed, like Start — the thing has happened, it is not late.
-  dateKind  String?  @map("date_kind")
+  dateKind      String?  @map("date_kind")
   // Date fields only, both off unless switched on in "Edit field". showInPlanner: the date shows in
   // the Planner as an item of its own, under the task's name and the field's. showInMyTasks: it counts
   // in My Assigned Tasks, which sorts a task by the next of its dates (lib/taskDates.ts).
-  showInPlanner Boolean @default(false) @map("show_in_planner")
-  showInMyTasks Boolean @default(false) @map("show_in_my_tasks")
-  createdAt DateTime @default(now()) @map("created_at")
+  showInPlanner Boolean  @default(false) @map("show_in_planner")
+  showInMyTasks Boolean  @default(false) @map("show_in_my_tasks")
+  createdAt     DateTime @default(now()) @map("created_at")
 }
 
 // 7. Brukere som kan tildeles oppgaver / skrive kommentarer
 model User {
-  id            String    @id @default(uuid())
+  id            String  @id @default(uuid())
   name          String
   // Defaulted (was bare-required) — @auth/prisma-adapter's createUser() only ever supplies
   // id/name/email/emailVerified/image, so a brand-new Google sign-in's very first insert would
   // otherwise violate NOT NULL before anything else runs. Backfilled to a real value right after,
   // in auth.ts's events.createUser hook.
-  initials      String    @default("")
-  color         String    @default("#6366F1")
-  calendarToken String    @unique @default(uuid()) @map("calendar_token")
+  initials      String  @default("")
+  color         String  @default("#6366F1")
+  calendarToken String  @unique @default(uuid()) @map("calendar_token")
   phone         String?
   title         String?
   status        String?
-  isDnd         Boolean   @default(false) @map("is_dnd")
+  isDnd         Boolean @default(false) @map("is_dnd")
   // The one way to find/be found for a connection request now (app/api/connections/lookup) —
   // replaced open free-text name search across every user, which the user later decided was a
   // real privacy problem ("random people cannot search you"). Nullable+unique, same reasoning as
@@ -561,7 +561,7 @@ model User {
   // alternative regardless. Always stored/compared lowercase (see the PATCH route), same
   // normalization auth.ts's own email lookup already uses, so "Robin"/"robin" can't collide or
   // silently fail to match.
-  username      String?   @unique
+  username      String? @unique
 
   // Real accounts (Google OAuth + email/password login). Nullable+unique mirrors the existing
   // Workspace.personalOwnerId precedent — SQLite treats NULL as distinct under a unique index, so
@@ -588,8 +588,8 @@ model User {
   // display-only ("Connected as ..."), not sensitive, so it stays IN publicUserSelect like phone.
   // Unrelated to the Account model above — that's login-with-Google; this is the separate
   // "connect your Google account to export Docs" flow. Two independent Google integrations.
-  googleRefreshToken String? @map("google_refresh_token")
-  googleEmail        String? @map("google_email")
+  googleRefreshToken         String?                       @map("google_refresh_token")
+  googleEmail                String?                       @map("google_email")
   // Google Calendar two-way sync (backlog #13) — same "connect your Google account" flow/token as
   // Docs export above (one refresh token, a scope grant covering both). Per the user's own
   // explicit ask (matching ClickUp), this person gets a SEPARATE dedicated calendar per
@@ -597,59 +597,60 @@ model User {
   // calendar. Deliberately never the user's real primary calendar either way: the
   // calendar.app.created scope this app requests physically cannot see or touch any calendar it
   // didn't itself create.
-  workspaceGoogleCalendars UserWorkspaceGoogleCalendar[]
+  workspaceGoogleCalendars   UserWorkspaceGoogleCalendar[]
   // Per-assignee calendar mirroring (both Task and Event) — replaces the earlier single-"owner"
   // model. Each Google-connected assignee gets their own personal calendar copy, matching
   // ClickUp's own behavior the user pointed to: "I have to be assigned to that task" for it to
   // show up, not "I have to be the one who created it." See TaskGoogleSync/EventGoogleSync below.
-  taskGoogleSyncs  TaskGoogleSync[]
-  eventGoogleSyncs EventGoogleSync[]
+  taskGoogleSyncs            TaskGoogleSync[]
+  eventGoogleSyncs           EventGoogleSync[]
   // Personal profile ("Me" zone) — avatarUrl is a plain URL string, same "no upload, just a
   // URL" precedent as Space.coverImageUrl (this app has no file/blob storage).
-  avatarUrl     String?   @map("avatar_url")
-  bio           String?
-  linkedinUrl   String?   @map("linkedin_url")
-  websiteUrl    String?   @map("website_url")
-  roomId        String?   @map("room_id")
-  room          Room?     @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  tasks         Task[]    @relation("TaskAssignees")
-  events        Event[]   @relation("EventAssignees")
-  workspaceMemberships WorkspaceMembership[]
-  roles         Role[]    @relation("RoleMembers")
-  invitesCreated WorkspaceInvite[]
-  memberInvitesSent     WorkspaceMemberInvite[] @relation("WorkspaceMemberInviteSender")
-  memberInvitesReceived WorkspaceMemberInvite[] @relation("WorkspaceMemberInviteRecipient")
-  taskAttachments        TaskAttachment[] @relation("TaskAttachmentUploader")
-  templates              Template[]       @relation("TemplateAuthor")
-  notifications          Notification[] @relation("NotificationRecipient")
-  notificationsCaused    Notification[] @relation("NotificationActor")
-  connectionsAsA    Connection[]      @relation("ConnectionsAsA")
-  connectionsAsB    Connection[]      @relation("ConnectionsAsB")
-  connectionInvite  ConnectionInvite? @relation("ConnectionInviteCreator")
-  connectionRequestsSent     ConnectionRequest[] @relation("ConnectionRequestsSent")
-  connectionRequestsReceived ConnectionRequest[] @relation("ConnectionRequestsReceived")
-  comments      Comment[]
-  ownedDocs     Doc[]     @relation("DocOwner")
-  docComments   DocComment[]
-  createdChatChannels   ChatChannel[]       @relation("ChatChannelCreator")
-  chatChannelMemberships ChatChannelMember[]
-  chatMessages  ChatMessage[]
-  chatReactions ChatReaction[]
-  pushSubscriptions PushSubscription[]
-  deviceTokens      DeviceToken[]
-  passwordResetTokens PasswordResetToken[]
+  avatarUrl                  String?                       @map("avatar_url")
+  bio                        String?
+  linkedinUrl                String?                       @map("linkedin_url")
+  websiteUrl                 String?                       @map("website_url")
+  roomId                     String?                       @map("room_id")
+  room                       Room?                         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  tasks                      Task[]                        @relation("TaskAssignees")
+  events                     Event[]                       @relation("EventAssignees")
+  workspaceMemberships       WorkspaceMembership[]
+  roles                      Role[]                        @relation("RoleMembers")
+  invitesCreated             WorkspaceInvite[]
+  memberInvitesSent          WorkspaceMemberInvite[]       @relation("WorkspaceMemberInviteSender")
+  memberInvitesReceived      WorkspaceMemberInvite[]       @relation("WorkspaceMemberInviteRecipient")
+  taskAttachments            TaskAttachment[]              @relation("TaskAttachmentUploader")
+  eventAttachments           EventAttachment[]             @relation("EventAttachmentUploader")
+  templates                  Template[]                    @relation("TemplateAuthor")
+  notifications              Notification[]                @relation("NotificationRecipient")
+  notificationsCaused        Notification[]                @relation("NotificationActor")
+  connectionsAsA             Connection[]                  @relation("ConnectionsAsA")
+  connectionsAsB             Connection[]                  @relation("ConnectionsAsB")
+  connectionInvite           ConnectionInvite?             @relation("ConnectionInviteCreator")
+  connectionRequestsSent     ConnectionRequest[]           @relation("ConnectionRequestsSent")
+  connectionRequestsReceived ConnectionRequest[]           @relation("ConnectionRequestsReceived")
+  comments                   Comment[]
+  ownedDocs                  Doc[]                         @relation("DocOwner")
+  docComments                DocComment[]
+  createdChatChannels        ChatChannel[]                 @relation("ChatChannelCreator")
+  chatChannelMemberships     ChatChannelMember[]
+  chatMessages               ChatMessage[]
+  chatReactions              ChatReaction[]
+  pushSubscriptions          PushSubscription[]
+  deviceTokens               DeviceToken[]
+  passwordResetTokens        PasswordResetToken[]
   // Null until the first-run walkthrough is finished or dismissed. Stored on the user rather than
   // in localStorage so it follows the person across devices — someone who onboarded on their
   // laptop shouldn't be walked through it again the first time they open the app on their phone.
-  onboardedAt   DateTime? @map("onboarded_at")
+  onboardedAt                DateTime?                     @map("onboarded_at")
   // "Sign out everywhere." Sessions here are JWT-only (auth.ts: Credentials + the adapter cannot
   // use database sessions), which means nothing server-side records who is signed in — and what is
   // never recorded cannot be revoked. This column is the missing server-side fact: every session
   // issued before this moment is rejected by getCurrentUserId(), so setting it to `now` invalidates
   // every existing sign-in at once, on every device, including the one that pressed the button.
   // Null means "nothing has ever been revoked", which is the normal state.
-  sessionsValidFrom DateTime? @map("sessions_valid_from")
-  createdAt     DateTime  @default(now()) @map("created_at")
+  sessionsValidFrom          DateTime?                     @map("sessions_valid_from")
+  createdAt                  DateTime                      @default(now()) @map("created_at")
 }
 
 // Password reset. There was no recovery path at all before this: a forgotten password could only
@@ -677,19 +678,19 @@ model PasswordResetToken {
 // PushSubscription.toJSON().keys client-side. A dead/revoked endpoint (push service returns 404
 // or 410) is deleted by lib/push.ts's sendPushToUser as it's discovered, not proactively swept.
 model PushSubscription {
-  id        String   @id @default(uuid())
-  userId    String   @map("user_id")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  endpoint  String   @unique
-  p256dh    String
-  auth      String
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint    String    @unique
+  p256dh      String
+  auth        String
   // Delivery record, so "the notification never came" can be answered after the fact — the console
   // where send failures used to be written is wiped by every restart. lastSentAt is when the push
   // service last ACCEPTED one (not that the phone showed it); lastError is the last refusal.
   lastSentAt  DateTime? @map("last_sent_at")
   lastError   String?   @map("last_error")
   lastErrorAt DateTime? @map("last_error_at")
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
 }
 
 // Native app push, kept SEPARATE from PushSubscription above rather than folded into it.
@@ -705,20 +706,21 @@ model PushSubscription {
 // reinstalled or its data is cleared, and the same physical phone can therefore hold several over
 // time. Old ones are removed when Google reports them as gone (see lib/push.ts), not on a schedule.
 model DeviceToken {
-  id        String   @id @default(uuid())
-  userId    String   @map("user_id")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token     String   @unique
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token       String    @unique
   // 'android' today; the column exists so an iOS build does not need a migration, and so a
   // platform-specific delivery bug can be isolated without guessing from the token format.
-  platform  String
+  platform    String
   // Delivery record, so "the notification never came" can be answered after the fact — the console
   // where send failures used to be written is wiped by every restart. lastSentAt is when the push
   // service last ACCEPTED one (not that the phone showed it); lastError is the last refusal.
   lastSentAt  DateTime? @map("last_sent_at")
   lastError   String?   @map("last_error")
   lastErrorAt DateTime? @map("last_error_at")
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
   @@index([userId])
 }
 
@@ -746,28 +748,28 @@ model Account {
 
 // 8. Selve oppgaven & Subtasks
 model Task {
-  id          String  @id @default(uuid())
-  title       String
-  description String?
-  status      String
+  id                String  @id @default(uuid())
+  title             String
+  description       String?
+  status            String
   // The status this task had before it was completed automatically because all its subtasks were done
   // (lib/autoCompleteParent.ts) — so it can go back to it if one of them opens again. Null when the
   // current status was not set by that rule; any status change by hand clears it.
   autoCompletedFrom String? @map("auto_completed_from")
-  priority    Int?
+  priority          Int?
 
-  startDate DateTime? @map("start_date")
-  dueDate   DateTime? @map("due_date")
+  startDate     DateTime? @map("start_date")
+  dueDate       DateTime? @map("due_date")
   // Planner/Calendar lane index, manually chosen by dragging a task's bar vertically — null means
   // "let assignLanes (lib/ganttLayout.ts) auto-pack it," a number pins it to that exact lane
   // regardless of what the greedy packer would otherwise choose. A single global value, not
   // per-week-row, so a task spanning multiple weeks renders at the same lane in every row it
   // appears in.
-  calendarLane Int? @map("calendar_lane")
+  calendarLane  Int?      @map("calendar_lane")
   // Whether the Planner shows this task: the Planner switch in its date picker. Null = not chosen,
   // and then its List decides (List.plannerDefault), then its Space (Space.plannerDefault). For small
   // things given a date only so they top My Assigned Tasks, without filling the Planner (2026-10-21).
-  showInPlanner Boolean? @map("show_in_planner")
+  showInPlanner Boolean?  @map("show_in_planner")
 
   archived   Boolean   @default(false)
   archivedAt DateTime? @map("archived_at")
@@ -788,16 +790,16 @@ model Task {
   parent   Task?   @relation("Subtasks", fields: [parentId], references: [id], onDelete: Cascade)
   subtasks Task[]  @relation("Subtasks")
 
-  assignees User[]    @relation("TaskAssignees")
-  comments  Comment[]
-  docs      Doc[]     @relation("TaskDocs")
+  assignees       User[]           @relation("TaskAssignees")
+  comments        Comment[]
+  docs            Doc[]            @relation("TaskDocs")
   // The task's description as a live Doc (Doc.descriptionTaskId) — made the first time the task is
   // opened, never listed among its Documents.
-  descriptionDoc Doc? @relation("TaskDescription")
+  descriptionDoc  Doc?             @relation("TaskDescription")
   // The statuses this task's subtasks use, when it has chosen its own (Status.taskId).
-  subtaskStatuses Status[] @relation("TaskSubtaskStatuses")
-  attachments TaskAttachment[]
-  chatChannels ChatChannel[]
+  subtaskStatuses Status[]         @relation("TaskSubtaskStatuses")
+  attachments     TaskAttachment[]
+  chatChannels    ChatChannel[]
 
   customFieldValues String @default("{}") @map("custom_field_values")
 
@@ -828,44 +830,45 @@ model Task {
 // has a natural, un-overloaded table to sync against — any sync-specific fields get added
 // additively then, nothing speculative is reserved here now.
 model Event {
-  id          String    @id @default(uuid())
-  title       String
-  description String?
+  id                   String            @id @default(uuid())
+  title                String
+  description          String?
   // The "maps/hvor" half of backlog #13 — a plain text field (no real maps/geocoding
   // integration, just free text), mapped directly to/from Google Calendar's own `location` field.
-  location    String?
-  startDate   DateTime  @map("start_date")
-  endDate     DateTime  @map("end_date")
-  allDay      Boolean   @default(true) @map("all_day")
+  location             String?
+  startDate            DateTime          @map("start_date")
+  endDate              DateTime          @map("end_date")
+  allDay               Boolean           @default(true) @map("all_day")
   // Used only when spaceId is null — an Event linked to a Space instead cascades that Space's own
   // color, same precedent CalendarView.tsx's taskColorOf already uses for Task bars.
-  color       String?
-  spaceId     String?   @map("space_id")
-  space       Space?    @relation(fields: [spaceId], references: [id], onDelete: SetNull)
-  workspaceId String    @map("workspace_id")
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  assignees   User[]    @relation("EventAssignees")
-  comments    Comment[]
+  color                String?
+  spaceId              String?           @map("space_id")
+  space                Space?            @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  workspaceId          String            @map("workspace_id")
+  workspace            Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  assignees            User[]            @relation("EventAssignees")
+  comments             Comment[]
   // Google Calendar two-way sync (backlog #13), per assignee — replaces an earlier single-"owner"
   // design (whoever created the Event) with one row per Google-connected assignee, each pointing
   // at *their own* primary calendar's copy of this Event. Matches Task's identical shape/reasoning
   // (see TaskGoogleSync) — "assigned," not "created," is what earns you a calendar copy now.
-  googleSyncs EventGoogleSync[]
+  googleSyncs          EventGoogleSync[]
+  attachments          EventAttachment[]
   // true only for an Event that was CREATED by pulling it in from Google (it existed there
   // first) — never set for a Siqt-created Event, even after it's pushed and gets its own
   // EventGoogleSync row too. Drives the small Google-icon badge in the UI, same "mark where this
   // came from" treatment the ClickUp reference screenshot showed.
-  importedFromGoogle Boolean @default(false) @map("imported_from_google")
+  importedFromGoogle   Boolean           @default(false) @map("imported_from_google")
   // Repeating ("Kunne sette events som recurring", 2026-10-23): the rule as JSON
   // {freq: daily|weekly|monthly|yearly, interval, until?: YYYY-MM-DD, count?} — null for a one-off —
   // and the days left out of it (JSON array of YYYY-MM-DD). Occurrences are worked out when shown
   // (lib/recurrence.ts), never stored; this row is the first one. One moved on its own becomes an
   // event of its own, its day added here.
-  recurrence           String? @map("recurrence")
-  recurrenceExceptions String  @default("[]") @map("recurrence_exceptions")
-  deletedAt   DateTime? @map("deleted_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  recurrence           String?           @map("recurrence")
+  recurrenceExceptions String            @default("[]") @map("recurrence_exceptions")
+  deletedAt            DateTime?         @map("deleted_at")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
 
   @@index([workspaceId])
 }
@@ -962,10 +965,10 @@ model Doc {
   // (null = not shown), same "no upload, just a URL" precedent as Space.coverImageUrl and no
   // separate on/off flag needed, same reasoning. showLastModified needs a real boolean since a
   // timestamp always exists — there's no natural "unset" state to hide behind.
-  coverImageUrl    String?  @map("cover_image_url")
+  coverImageUrl    String? @map("cover_image_url")
   subtitle         String?
-  pageWidth        String   @default("normal") @map("page_width") // 'normal' | 'full'
-  showLastModified Boolean  @default(true) @map("show_last_modified")
+  pageWidth        String  @default("normal") @map("page_width") // 'normal' | 'full'
+  showLastModified Boolean @default(true) @map("show_last_modified")
 
   taskId String? @map("task_id")
   task   Task?   @relation("TaskDocs", fields: [taskId], references: [id], onDelete: Cascade)
@@ -1045,8 +1048,8 @@ model DocComment {
   // Only meaningful on the thread root — a snapshot of the commented text at creation time, so
   // the panel can still show what was commented on even after resolving removes the live
   // highlight, or the text itself gets edited away entirely.
-  quotedText String?  @map("quoted_text")
-  resolved   Boolean  @default(false)
+  quotedText String? @map("quoted_text")
+  resolved   Boolean @default(false)
 
   authorId String? @map("author_id")
   author   User?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
@@ -1084,7 +1087,7 @@ model ChatChannel {
   workspaceId String?    @map("workspace_id")
   workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
 
-  type  String  // 'channel' | 'dm' | 'group_dm'
+  type  String // 'channel' | 'dm' | 'group_dm'
   name  String?
   topic String?
 
@@ -1226,6 +1229,27 @@ model TaskAttachment {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([taskId])
+}
+
+// Files on a calendar Event — "Kan du fikse så det går an å legge ved filer i events også? I
+// planner?" (2026-12-01). The same shape as TaskAttachment, and the same flow: the file goes through
+// POST /api/uploads/image (context=event), then POST /api/events/[id]/attachments records it.
+model EventAttachment {
+  id      String @id @default(uuid())
+  eventId String @map("event_id")
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  url      String
+  kind     String  @default("file")
+  fileName String? @map("file_name")
+  byteSize Int?    @map("byte_size")
+
+  uploadedById String? @map("uploaded_by_id")
+  uploadedBy   User?   @relation("EventAttachmentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([eventId])
 }
 
 model ChatAttachment {

@@ -14629,3 +14629,25 @@ panel rendering of the new lines, the full-screen preview in a browser.
   fallback in a long-hidden tab can be up to a minute late. Push remains the fast path.
 - **Not done / ideas:** a sound for new messages; asking for notification permission when it was
   never granted (Settings has the push toggle); checking production push subscriptions' `lastError`.
+
+### 2026-12-01 — files on calendar events
+
+- **User:** "Kan du fikse så det går an å legge ved filer i events også? I planner?"
+- **Built (migration `20261201120000_event_attachments`, additive: one new table):**
+  - `EventAttachment` (same shape as TaskAttachment; cascade with the event, uploader SetNull).
+  - `POST/DELETE /api/events/[id]/attachments` — same url allowlist regex as tasks, logs
+    "Fil lastet opp/fjernet: «…»" as event activity (`fileAdded`/`fileRemoved`, Paperclip icon in
+    EventActivityPanel), signals the workspace.
+  - Event GET/POST/PATCH responses include `attachments` (with uploader).
+  - Upload context `event`: added to **both** `app/api/uploads/image` (write) and
+    `app/uploads/[...path]` (read) — forgetting the second gives a 404 on open, which is exactly what
+    happened first in testing (the known task-attachment trap, now hit a second time).
+  - Store `addEventAttachment` / `removeEventAttachment`; `components/calendar/EventFiles.tsx` in
+    EventDetailModal under Description: + Attach (several files), drop files on the section, click to
+    open in AttachmentPreview, remove on hover.
+- **Tested over HTTP on the test instance:** upload → record → listed in GET /api/events → file
+  served (200 application/pdf) → foreign url rejected (400) → delete → both activity lines.
+  **Not seen in a browser.** Activity panel does not refresh live after attaching (it fetches on open).
+- **Deploy held:** the Pterodactyl backup could not be taken — 10/10 slots used and deleting the
+  oldest (`before-2026-10-13-round-A`) was blocked by the permission classifier. Committed and pushed,
+  not deployed; asked Robin.

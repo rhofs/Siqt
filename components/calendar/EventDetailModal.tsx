@@ -16,6 +16,7 @@ import { dropTime, eventRange } from '../../lib/eventDates';
 import FloatingPopover from '../FloatingPopover';
 import ColorSwatchPicker from '../ColorSwatchPicker';
 import EventActivityPanel from './EventActivityPanel';
+import EventFiles from './EventFiles';
 import GoogleIcon from '../icons/GoogleIcon';
 import { googleMapsSearchUrl } from '../../lib/googleMapsUrl';
 import LocationAutocompleteInput from '../LocationAutocompleteInput';
@@ -243,6 +244,8 @@ export default function EventDetailModal({ event, workspaces, users, currentUser
               className="w-full bg-neutral-950 border border-neutral-700 rounded-lg px-3 py-2 text-xs text-app-strong focus:outline-none focus:border-blue-500 resize-none"
             />
           </div>
+
+          <EventFiles eventId={event.id} />
 
           <div className="space-y-1.5">
             <label className="text-[10px] uppercase tracking-wide text-neutral-500 font-semibold">Attendees</label>

@@ -14648,6 +14648,4 @@ panel rendering of the new lines, the full-screen preview in a browser.
 - **Tested over HTTP on the test instance:** upload → record → listed in GET /api/events → file
   served (200 application/pdf) → foreign url rejected (400) → delete → both activity lines.
   **Not seen in a browser.** Activity panel does not refresh live after attaching (it fetches on open).
-- **Deploy held:** the Pterodactyl backup could not be taken — 10/10 slots used and deleting the
-  oldest (`before-2026-10-13-round-A`) was blocked by the permission classifier. Committed and pushed,
-  not deployed; asked Robin.
+- **Backup:** Robin approved deleting the oldest backup (`before-2026-10-13-round-A`); new backup `before-2026-12-01-event-attachments` (912 MB, successful). Still 10/10 slots used.

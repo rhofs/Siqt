@@ -14664,3 +14664,17 @@ panel rendering of the new lines, the full-screen preview in a browser.
 - Typechecked and linted; **not tried in a browser** (paste needs a real clipboard). Web-only.
 - If Robin wants the picture *inside* the text, the option is a rich-text description for events
   (a Doc, like tasks) with a plain-text copy for Google — not built, not yet discussed.
+
+### 2026-12-02 — applying a template: subtasks faded out and in again a few seconds later
+
+- **User:** "Når jeg applier template inne i en task, så 'ruller' tasksa fint inn, men etter 3-5 sek,
+  så 'refresher' alle tasksa samtidig, og fader ut og inn typ."
+- **Cause (from reading the code):** an optimistic task keeps its temporary id as `_localId` after it
+  is saved, and rows (and the open task's `justAddedSubtaskIds`) are keyed by `_localId || id`.
+  `refetchTasks` and the initial fetch replaced the list with server rows, which have no `_localId`, so
+  every task created in this session switched key from `temp-…` to its real id → remounted → played
+  the entrance animation again. The refetch is the workspace-change signal the creates set off.
+- **Fix:** `keepLocalIds(fresh, before)` in `store/useTaskStore.ts` carries `_localId` over by id;
+  used in `refetchTasks` and the initial/`fetchData` set. Same effect for any task created in the app
+  (quick add, duplicate), not only templates.
+- Typechecked. **Not seen in a browser.**

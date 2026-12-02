@@ -68,6 +68,21 @@ export type AppUser = {
   hasPassword?: boolean;
 };
 
+// A fresh list of tasks from the server, with each task's `_localId` carried over from the list it
+// replaces. A task created here is shown under its temporary id, and keeps that as `_localId` once
+// saved, because the rows are keyed by `_localId || id` — swapping the key would remount the row.
+// The server knows nothing of it, so a refetch used to drop it, and every task made in the last few
+// seconds got a new key, remounted and played its entrance animation a second time: "når jeg applier
+// template inne i en task, så 'ruller' tasksa fint inn, men etter 3-5 sek, så 'refresher' alle
+// tasksa samtidig, og fader ut og inn" (2026-12-02). The refetch was the workspace-change signal
+// the creates themselves set off, arriving a few seconds later.
+function keepLocalIds<T extends { id: string; _localId?: string }>(fresh: T[], before: { id: string; _localId?: string }[]): T[] {
+  const local = new Map<string, string>();
+  for (const t of before) if (t._localId && t._localId !== t.id) local.set(t.id, t._localId);
+  if (local.size === 0) return fresh;
+  return fresh.map((t) => (local.has(t.id) ? { ...t, _localId: local.get(t.id) } : t));
+}
+
 export type TaskAttachment = {
   id: string;
   url: string;
@@ -943,7 +958,7 @@ export const useTaskStore = create<TaskStore>((set, get) => {
 
         set((state) => ({
           workspaces,
-          tasks,
+          tasks: keepLocalIds(tasks, get().tasks),
           users,
           docs: docsByTask,
           events,
@@ -1033,7 +1048,7 @@ export const useTaskStore = create<TaskStore>((set, get) => {
             if (tries < 8) setTimeout(() => void attempt(tries + 1), 1200);
             return;
           }
-          set({ tasks });
+          set({ tasks: keepLocalIds(tasks, before) });
         } catch (error) {
           console.error('Error refetching tasks:', error);
         }

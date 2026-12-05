@@ -14678,3 +14678,75 @@ panel rendering of the new lines, the full-screen preview in a browser.
   used in `refetchTasks` and the initial/`fetchData` set. Same effect for any task created in the app
   (quick add, duplicate), not only templates.
 - Typechecked. **Not seen in a browser.**
+
+### 2026-12-05 — chat on Android felt choppy: typing lag, keyboard closing on Send, message appearing late
+
+- **User** (Android app, a DM): typing "lagger litt … choppy"; "når jeg tar og sender, så går liksom
+  tastaturet ned. Og så sender den meldingen etter en delay … alt føles veldig hakkete".
+- **Causes (all found by reading the code; none measured on the phone):**
+  1. **Typing:** the draft was `useState` in ChatPanel, and the panel builds every message of the
+     conversation inline — and `GET /api/channels/[id]/messages` returns the **whole history, no
+     limit**. So every key re-rendered every message. Counted in a jsdom test with 400 messages:
+     27 characters = 10 800 row renders (400 per key).
+  2. **Keyboard:** pressing the Send button moved focus from the editor to the button; on a phone
+     that closes the keyboard. Nothing in the code hid it on purpose.
+  3. **Delay:** `postMessage` awaited the server before the message was shown and the composer
+     cleared; and the route awaited `notifyChatMentions` before answering. After that, the realtime
+     echo refetched the whole history and replaced every message object → full re-render again.
+- **Built:**
+  - **Draft out of state** (`components/ChatPanel.tsx`): `draftRef` + `hasDraft` (Send button) +
+    `composerSeed {text, n}` which changes only when the text is set from outside the keyboard
+    (send, switching conversation). `ChatComposerInput` got `resetToken` (so "cleared" twice in a row
+    is still seen) and `focusRef`. ChatThreadPanel still uses plain `value` — unchanged.
+  - **`MessageRun`** (memo) — one run of messages; re-rendered only when one of its message objects,
+    the held message, the members (keyed on a string of ids/names, NOT the channel object — sending
+    bumps the DM's place in the list and replaced that object every time; the test caught this) or
+    the actions object changes. Row callbacks go through one stable `rowActions` object that calls
+    the latest functions via a ref updated in an effect. `days` and the list JSX are `useMemo`.
+  - **Optimistic send** (`store/useChatStore.ts`): `postMessage(..., { author })` puts the message in
+    the list at once as `_pending`, under a client-chosen UUID that the server stores it with (row
+    key never changes). Sends in one conversation are queued so they go out in order. A failed send
+    stays in the list as `_failed` with **Retry** / **Discard** (`retryMessage`,
+    `discardFailedMessage`). Without `author` (redo, or no profile loaded) it behaves as before.
+    Pending text dims only after 1.2 s (`.chat-message-pending` in globals.css). No reactions/thread/
+    delete on a message the server does not have yet.
+  - **`mergeFetched`**: a fetch keeps the existing object for every message that has not changed
+    (`sameMessage`, field by field), keeps this device's pending/failed ones the server lacks, and
+    returns the same array — and `fetchMessages` the same state — when nothing changed, so the echo
+    fetch after your own message notifies nobody. `zeroUnread` returns the same array when there is
+    nothing to zero; `fetchDMs`/`fetchChannels` skip `set` when the polled list is unchanged (they
+    used to re-render the page every 30 s).
+  - **Send button**: `pointerdown` + `mousedown` `preventDefault` (focus never leaves the editor),
+    `aria-disabled` instead of `disabled` (a press on a disabled button also takes focus), and focus
+    is put back if it was lost anyway. Same two handlers on the thread panel's Send.
+  - **Server** (`app/api/channels/[id]/messages` POST): answers as soon as the message is stored and
+    the channel signal is out; mentions + push run after, un-awaited (same pattern the push already
+    used). A POST with an id that this user already stored in this channel returns that message
+    (retry after a lost response) instead of failing on the unique id; another's id → 409.
+- **Tested:**
+  - Store logic with tsx and a mocked fetch (25 checks): immediate insert, queue order, a fetch in
+    between keeping pending messages, failure, retry with the same id, discard, echo fetch = no
+    notification, no-author path.
+  - **ChatPanel rendered in jsdom** (30 checks; jsdom installed in the scratchpad, not in the repo):
+    27 characters typed → 0 message rows rendered (was 10 800), panel committed twice; Send →
+    message in the DOM before the POST resolves, composer empty, 1 row rendered (was 400); next
+    message can be typed while the first is in flight; confirmation and the echo fetch render 1 and 0
+    rows; incoming message renders 1 row and leaves the draft alone; failed → "Not sent" → Retry →
+    same id; Enter sends; per-conversation drafts still restore.
+  - Server over HTTP on the test instance: client id honoured, same id again → same message (one
+    row), foreign id → 409, a mention still creates its notification (now in the background), empty
+    body → 400, plain sends answer in ~10 ms locally.
+- **NOT verified — needs the phone:**
+  - That the keyboard actually stays up on Android (the mechanism — cancelled pointerdown/mousedown —
+    is checked in jsdom, the keyboard is not).
+  - **Clearing the editor while Gboard is still composing a word** (it used to be cleared after the
+    blur, which ended the composition). ProseMirror redraws the composing node and Chrome should
+    cancel the composition and restart the IME; if instead the last word comes back when typing the
+    next message, the fallback is `blur()` + `focus()` in the same task around the clear.
+  - How it feels. Typing has no React work left in the panel, but the editor's own work, the
+    composer's `backdrop-blur` and the WebView are untouched.
+- **Not done, likely next if a very long conversation is still heavy:** the history is still fetched
+  whole on every message (cheap to apply now, but it is all downloaded and parsed) and rendered whole
+  on open. The real fix is paging/windowing the history (and an incremental fetch) — not built, not
+  yet discussed with Robin. Thread replies are still not optimistic.
+- On Android, Enter sends (ProseMirror's Android Enter workaround calls handleKeyDown); unchanged.

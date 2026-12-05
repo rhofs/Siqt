@@ -91,16 +91,29 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
   }
 
+  // The client chooses the id (store/useChatStore.ts postMessage shows the message before this
+  // answers), and sends it again when it never heard back. A message it already stored here is
+  // answered with that message rather than failing on the duplicate id — otherwise a send that got
+  // through on a bad connection showed as "not sent", and Retry could never succeed.
+  const include = { author: { select: publicUserSelect }, attachments: CHAT_ATTACHMENTS_IN_ORDER, reactions: { include: { user: { select: publicUserSelect } } } };
+  if (typeof body.id === 'string' && body.id) {
+    const existing = await prisma.chatMessage.findUnique({ where: { id: body.id }, include });
+    if (existing) {
+      if (existing.channelId === channelId && existing.authorId === userId) return NextResponse.json(existing);
+      return NextResponse.json({ error: 'Message id already in use' }, { status: 409 });
+    }
+  }
+
   const message = await prisma.chatMessage.create({
     data: {
-      ...(body.id ? { id: body.id } : {}),
+      ...(typeof body.id === 'string' && body.id ? { id: body.id } : {}),
       channelId,
       authorId: userId,
       body: body.body || '',
       ...quoteData,
       ...(attachments.length ? { attachments: { create: chatAttachmentRows(attachments) } } : {}),
     },
-    include: { author: { select: publicUserSelect }, attachments: CHAT_ATTACHMENTS_IN_ORDER, reactions: { include: { user: { select: publicUserSelect } } } },
+    include,
   });
 
   // Denormalized recency for the DM/group-chat list's sort order (GET /api/dms) — a real channel
@@ -112,35 +125,37 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   // own comment). The message is already durably committed above regardless of whether this lands.
   broadcastChatSignal(channelId);
 
-  // Being named is not the same as being in the room, so it gets its own record rather than riding
-  // the unread badge: a mention is addressed to you personally, survives being marked read, and is
-  // still findable in the bell tomorrow. Who that reaches — including @everyone and roles — is worked
-  // out server-side in lib/mentionRecipients.ts. Awaited before the ordinary push below so the people
-  // it reached can be left out of that one; a mention is already a push of its own.
-  const mentioned = await notifyChatMentions({
-    channel,
-    body: message.body ?? '',
-    actorId: userId,
-    actorName: message.author?.name ?? 'Someone',
-  }).catch(() => new Set<string>());
+  // Everything from here on happens after the sender has their answer. The message is stored and
+  // the conversation's own signal is out; who gets a notification is not something the person who
+  // pressed Send should wait for — it was part of "sender den meldingen etter en delay" (2026-12-05).
+  // Neither step can fail the request any more, and both swallow their own errors.
+  void (async () => {
+    // Being named is not the same as being in the room, so it gets its own record rather than riding
+    // the unread badge: a mention is addressed to you personally, survives being marked read, and is
+    // still findable in the bell tomorrow. Who that reaches — including @everyone and roles — is worked
+    // out server-side in lib/mentionRecipients.ts. Awaited before the ordinary push below so the people
+    // it reached can be left out of that one; a mention is already a push of its own.
+    const mentioned = await notifyChatMentions({
+      channel,
+      body: message.body ?? '',
+      actorId: userId,
+      actorName: message.author?.name ?? 'Someone',
+    }).catch(() => new Set<string>());
 
-  // Real push notifications (deferred until HTTPS existed, unblocked by the siqt.no deploy) —
-  // every other member of this channel/DM (DMs are ChatChannel rows too, same route), not just
-  // whoever's currently looking at ChatPanel. sendPushToUser is a no-op if VAPID isn't configured
-  // and never throws, so this can't affect the response either way.
-  prisma.chatChannelMember
-    .findMany({ where: { channelId, userId: { not: userId } }, select: { userId: true, muted: true } })
-    .then((members) => {
-      const title = channel.type === 'dm' || channel.type === 'group_dm' ? (message.author?.name ?? 'Someone') : `#${channel.name}`;
-      const body = mentionsToPlainText(message.body ?? '').trim() || (attachments.length > 1 ? `📎 ${attachments.length} attachments` : attachments.length ? '📎 Attachment' : '');
-      for (const m of members) {
-        // Muted (backlog #6) — the message still lands and stores normally, this member just
-        // doesn't get pinged about it. Matches the unread-badge skip in lib/chatUnread.ts.
-        if (m.muted || mentioned.has(m.userId)) continue;
-        sendPushToUser(m.userId, { title, body, url: chatUrl(channelId) }).catch(() => {});
-      }
-    })
-    .catch(() => {});
+    // Real push notifications (deferred until HTTPS existed, unblocked by the siqt.no deploy) —
+    // every other member of this channel/DM (DMs are ChatChannel rows too, same route), not just
+    // whoever's currently looking at ChatPanel. sendPushToUser is a no-op if VAPID isn't configured
+    // and never throws, so this can't affect the response either way.
+    const members = await prisma.chatChannelMember.findMany({ where: { channelId, userId: { not: userId } }, select: { userId: true, muted: true } });
+    const title = channel.type === 'dm' || channel.type === 'group_dm' ? (message.author?.name ?? 'Someone') : `#${channel.name}`;
+    const text = mentionsToPlainText(message.body ?? '').trim() || (attachments.length > 1 ? `📎 ${attachments.length} attachments` : attachments.length ? '📎 Attachment' : '');
+    for (const m of members) {
+      // Muted (backlog #6) — the message still lands and stores normally, this member just
+      // doesn't get pinged about it. Matches the unread-badge skip in lib/chatUnread.ts.
+      if (m.muted || mentioned.has(m.userId)) continue;
+      sendPushToUser(m.userId, { title, body: text, url: chatUrl(channelId) }).catch(() => {});
+    }
+  })().catch(() => {});
 
   return NextResponse.json(message);
 }

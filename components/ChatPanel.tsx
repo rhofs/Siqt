@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Send, Reply, Trash2, X, MessagesSquare, Paperclip, Smile, SmilePlus, FileText, Download, UploadCloud, ArrowDown } from 'lucide-react';
 import { useChatStore, type ChatMessage, type ChatAttachment, type ChatReaction, type ChatDMMember } from '../store/useChatStore';
 import { useSessionStore } from '../store/useSessionStore';
@@ -72,6 +72,159 @@ function groupIntoDays(messages: ChatMessage[]): { label: string; runs: Run[] }[
   return days;
 }
 
+// One empty list for every conversation without messages, so "no messages" is the same value from
+// one render to the next and nothing memoised on the list runs again for it.
+const NO_MESSAGES: ChatMessage[] = [];
+
+// What a message row can do. ChatPanel hands the rows one object of these that never changes.
+type RowActions = {
+  holdStart: (id: string) => (e: React.PointerEvent) => void;
+  holdMove: (e: React.PointerEvent) => void;
+  holdEnd: () => void;
+  annotate: (file: PreviewFile) => void;
+  react: (messageId: string, emoji: string) => void;
+  openThread: (messageId: string) => void;
+  reply: (message: ChatMessage) => void;
+  remove: (messageId: string) => void;
+  retry: (messageId: string) => void;
+  discard: (messageId: string) => void;
+};
+
+// One run of messages from one person: the first with avatar, name and time, the rest under it.
+//
+// Memoised, and that is the point of it being a component (2026-12-05). The panel used to build
+// every message of the conversation inline on every render, and it renders for many reasons that
+// have nothing to do with the messages — the composer growing a line, the keyboard moving, someone
+// starting to type, a poll. A run is now rendered again only when one of ITS messages is a different
+// object (the store keeps the same object for a message that has not changed: mergeFetched), when
+// it holds the long-pressed message, or when the people in the conversation change.
+const MessageRun = memo(
+  function MessageRun({
+    messages,
+    heldId,
+    currentUserId,
+    members,
+    actions,
+  }: {
+    messages: ChatMessage[];
+    // The long-pressed message when it is one of this run's, else null.
+    heldId: string | null;
+    currentUserId: string | null;
+    members: Map<string, ChatDMMember>;
+    actions: RowActions;
+  }) {
+    // A quoted original's author is resolved live against the conversation's own member list (the
+    // same "resolve by id, fall back if gone" convention this app's @-mentions use) — the *body* is
+    // shown from the frozen quotedBodySnapshot, but the name can stay live.
+    const nameOf = (authorId: string | null) => (authorId ? members.get(authorId)?.name ?? 'Someone' : 'Someone');
+    const first = messages[0];
+    const content = (m: ChatMessage) => {
+      // Not on the server yet (or refused by it): nothing that needs its id there can be offered.
+      const local = !!m._pending || !!m._failed;
+      return (
+        <>
+          {m.quotedBodySnapshot && <QuotedPreview authorName={nameOf(m.quotedAuthorId)} body={m.quotedBodySnapshot} />}
+          {m.body && (
+            <div className={`text-[15px] md:text-[13px] text-neutral-200 break-words leading-snug select-text ${m._pending ? 'chat-message-pending' : ''} ${m._failed ? 'opacity-50' : ''}`}>
+              {renderChatMessageBody(m.body)}
+            </div>
+          )}
+          <AttachmentGrid attachments={m.attachments} onAnnotate={actions.annotate} />
+          {m._failed && (
+            <div className="mt-0.5 flex items-center gap-2 text-[12px] md:text-[11px]">
+              <span className="text-red-400">Not sent</span>
+              <button onClick={() => actions.retry(m.id)} className="text-blue-400 hover:text-blue-300 font-medium cursor-pointer">
+                Retry
+              </button>
+              <button onClick={() => actions.discard(m.id)} className="text-neutral-500 hover:text-neutral-300 cursor-pointer">
+                Discard
+              </button>
+            </div>
+          )}
+          {!local && <ReactionBar reactions={m.reactions} currentUserId={currentUserId} onToggle={(emoji) => actions.react(m.id, emoji)} />}
+          {m.threadReplyCount > 0 && (
+            <button
+              onClick={() => actions.openThread(m.id)}
+              className="mt-0.5 flex items-center gap-1 text-[12px] md:text-[11px] text-blue-400 hover:text-blue-300 cursor-pointer"
+            >
+              <MessagesSquare className="w-3 h-3" />
+              {m.threadReplyCount} {m.threadReplyCount === 1 ? 'reply' : 'replies'}
+            </button>
+          )}
+        </>
+      );
+    };
+    const rowActions = (m: ChatMessage) =>
+      m._pending || m._failed ? null : (
+        <MessageActions
+          isOwn={m.authorId === currentUserId}
+          onReply={() => actions.reply(m)}
+          onDelete={() => actions.remove(m.id)}
+          onOpenThread={() => actions.openThread(m.id)}
+          onReact={(emoji) => actions.react(m.id, emoji)}
+          forceVisible={heldId === m.id}
+        />
+      );
+    const rowClass = (m: ChatMessage) => `group relative flex items-start gap-2 px-2 rounded hover:bg-neutral-900/40 ${heldId === m.id ? 'bg-neutral-900/40' : ''}`;
+    return (
+      <div className="space-y-0.5">
+        <div
+          className={rowClass(first)}
+          onPointerDown={actions.holdStart(first.id)}
+          onPointerMove={actions.holdMove}
+          onPointerUp={actions.holdEnd}
+          onPointerLeave={actions.holdEnd}
+        >
+          {first.author ? (
+            <span
+              className="w-7 h-7 rounded-full text-[10px] font-bold flex items-center justify-center text-white shrink-0"
+              style={{ backgroundColor: first.author.color }}
+            >
+              {first.author.initials}
+            </span>
+          ) : (
+            <span className="w-7 h-7 rounded-full bg-neutral-800 shrink-0" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[13px] md:text-[12px] font-semibold text-neutral-200">
+                {first.author?.name ?? 'Unknown'}
+                {first.authorId === currentUserId ? ' (you)' : ''}
+              </span>
+              <span className="text-[11px] md:text-[10px] text-neutral-500">{timeLabel(first.createdAt)}</span>
+            </div>
+            {content(first)}
+          </div>
+          {rowActions(first)}
+        </div>
+        {messages.slice(1).map((m) => (
+          <div
+            key={m.id}
+            className={rowClass(m)}
+            onPointerDown={actions.holdStart(m.id)}
+            onPointerMove={actions.holdMove}
+            onPointerUp={actions.holdEnd}
+            onPointerLeave={actions.holdEnd}
+          >
+            <span className="w-7 shrink-0 text-right text-[9px] text-neutral-600 opacity-0 group-hover:opacity-100 transition pt-0.5">
+              {timeLabel(m.createdAt)}
+            </span>
+            <div className="min-w-0 flex-1">{content(m)}</div>
+            {rowActions(m)}
+          </div>
+        ))}
+      </div>
+    );
+  },
+  (a, b) =>
+    a.heldId === b.heldId &&
+    a.currentUserId === b.currentUserId &&
+    a.members === b.members &&
+    a.actions === b.actions &&
+    a.messages.length === b.messages.length &&
+    a.messages.every((m, i) => m === b.messages[i])
+);
+
 // Unsent drafts, per conversation, at module scope.
 //
 // NOT a ref: on mobile the whole panel is unmounted when a conversation closes, so a ref would be
@@ -80,8 +233,20 @@ function groupIntoDays(messages: ChatMessage[]): { label: string; runs: Run[] }[
 const chatDrafts: Record<string, string> = {};
 
 export default function ChatPanel() {
-  const { channelsByWorkspace, dms, messagesByChannel, loadedChannelIds, activeChannelId, fetchMessages, postMessage, deleteMessage, setActiveThreadRootId, toggleReaction } =
-    useChatStore();
+  const {
+    channelsByWorkspace,
+    dms,
+    messagesByChannel,
+    loadedChannelIds,
+    activeChannelId,
+    fetchMessages,
+    postMessage,
+    retryMessage,
+    discardFailedMessage,
+    deleteMessage,
+    setActiveThreadRootId,
+    toggleReaction,
+  } = useChatStore();
   const currentUserId = useSessionStore((s) => s.currentUserId);
   const isMobile = useIsMobile();
   // Mobile has no hover, so MessageActions (reply/thread/react/delete — normally hidden
@@ -160,12 +325,28 @@ export default function ChatPanel() {
   //
   // A half-written message disappeared the moment you left a conversation and came back — on mobile
   // that is one tap, and leaving to look something up mid-sentence is the normal way to use chat.
-  const [draft, setDraft] = useState('');
+  //
+  // The text being written is NOT state of this panel (2026-12-05). It was, and every key pressed
+  // re-rendered the panel and with it every message of the conversation — the server sends the whole
+  // history — which on a phone is what made typing in a long DM feel "choppy". The editor holds the
+  // text; this keeps a copy in a ref for sending and stashing, and only two things as state:
+  // whether there is anything to send (the Send button), and `composerSeed`, which changes only
+  // when the text is set from outside the keyboard (another conversation's draft, cleared after
+  // sending) and is what tells the editor to replace its content.
+  const draftRef = useRef('');
+  const [hasDraft, setHasDraft] = useState(false);
+  const [composerSeed, setComposerSeed] = useState({ text: '', n: 0 });
+  const setDraftText = useCallback((text: string) => {
+    draftRef.current = text;
+    setHasDraft(!!text.trim());
+    setComposerSeed((seed) => ({ text, n: seed.n + 1 }));
+  }, []);
   const [sending, setSending] = useState(false);
   // Desktop only — see EmojiPicker for why a phone does not get this button.
   const [emojiOpen, setEmojiOpen] = useState(false);
   const emojiButtonRef = useRef<HTMLButtonElement>(null);
   const insertIntoComposer = useRef<((text: string) => void) | null>(null);
+  const focusComposer = useRef<(() => void) | null>(null);
   // Picked, dropped or pasted but not yet sent — previews straight away, uploaded only once the
   // user actually hits Send, same "don't touch the network until the user commits" convention
   // CollabDocEditor's own image picker uses. Several per message; see the hook.
@@ -189,16 +370,12 @@ export default function ChatPanel() {
   const draftChannelRef = useRef<string | null>(null);
   useEffect(() => {
     const previous = draftChannelRef.current;
-    if (previous && previous !== activeChannelId) chatDrafts[previous] = draft;
+    if (previous && previous !== activeChannelId) chatDrafts[previous] = draftRef.current;
     if (previous !== activeChannelId) {
       draftChannelRef.current = activeChannelId;
-      setDraft(activeChannelId ? chatDrafts[activeChannelId] ?? '' : '');
+      setDraftText(activeChannelId ? chatDrafts[activeChannelId] ?? '' : '');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    // `draft` is read but deliberately not a dependency: this effect exists to react to the CHANNEL
-    // changing, and listing the draft would make it run on every keystroke and immediately restore
-    // what it had just saved.
-  }, [activeChannelId]);
+  }, [activeChannelId, setDraftText]);
 
   // Unmounting counts as leaving. On mobile the whole panel is torn down when a conversation closes,
   // so without this the stash above never runs for the one case that actually loses text.
@@ -208,15 +385,20 @@ export default function ChatPanel() {
       if (id) chatDrafts[id] = draftRef.current;
     };
   }, []);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
 
   const activeChannel =
     Object.values(channelsByWorkspace).flat().find((c) => c.id === activeChannelId) ?? dms.find((c) => c.id === activeChannelId);
   // Both channel types now carry `.members` (real channels via GET/POST
   // /api/workspaces/[id]/channels' include, DMs since Phase 3) — a single resolution path for
   // quoted-author display names, no more per-workspace lookup.
-  const membersById = new Map((activeChannel?.members ?? []).map((m) => [m.userId, m.user]));
+  // The message rows take this map and are skipped while it is the same one (see MessageRun), so it
+  // is rebuilt only when who is in the conversation — or a name, colour or initials — changes. Not
+  // when the conversation OBJECT does: that is replaced every time a message is sent (its place in
+  // the DM list is bumped) and by every poll that found something new anywhere, and keying on it
+  // re-rendered the whole history on each send. Found by counting rows rendered in a test.
+  const membersKey = (activeChannel?.members ?? []).map((m) => `${m.userId}\u0001${m.user.name}\u0001${m.user.initials}\u0001${m.user.color}`).join('\u0002');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- membersKey is the members, as a value
+  const membersById = useMemo(() => new Map((activeChannel?.members ?? []).map((m) => [m.userId, m.user])), [membersKey]);
   const isDM = activeChannel?.type === 'dm' || activeChannel?.type === 'group_dm';
 
   // Which workspace's people, tasks and docs this conversation can mention, and which of @everyone
@@ -232,7 +414,7 @@ export default function ChatPanel() {
         .join(', ') || 'Just you'
     : null;
   const activeChannelLabel = isDM ? dmLabel : activeChannel?.name;
-  const messages = activeChannelId ? messagesByChannel[activeChannelId] || [] : [];
+  const messages = (activeChannelId && messagesByChannel[activeChannelId]) || NO_MESSAGES;
 
   // Scrolling: a conversation opens at the newest message, and follows new ones as they arrive.
   //
@@ -443,7 +625,7 @@ export default function ChatPanel() {
   // visit; the very first open genuinely has nothing to show yet, and the difference matters
   // because "empty" and "not loaded" look identical from `messages.length` alone.
   const hasLoaded = !!activeChannelId && loadedChannelIds.includes(activeChannelId);
-  const days = groupIntoDays(messages);
+  const days = useMemo(() => groupIntoDays(messages), [messages]);
   const myProfile = currentUserId ? membersById.get(currentUserId) ?? null : null;
 
   useEffect(() => {
@@ -464,8 +646,11 @@ export default function ChatPanel() {
   // roughly every couple seconds while composing, not a flood. Each recipient's own
   // TYPING_EXPIRY_MS (useChatChannelConnection.ts) clears the indicator if pings actually stop.
   const lastTypingPingRef = useRef(0);
+  // Called by the editor for every change. Nothing here re-renders the panel except the Send button
+  // switching between having something to send and not.
   const handleDraftChange = (value: string) => {
-    setDraft(value);
+    draftRef.current = value;
+    setHasDraft(!!value.trim());
     const now = Date.now();
     if (value.trim() && now - lastTypingPingRef.current > 2000) {
       lastTypingPingRef.current = now;
@@ -510,26 +695,50 @@ export default function ChatPanel() {
   // goes into this panel's own composer.
   const [annotating, setAnnotating] = useState<PreviewFile | null>(null);
 
+  // Sending. The message goes into the list the moment Send is pressed and the request follows
+  // (store postMessage) — it used to appear, and the text box to empty, only when the server had
+  // answered: "sender den meldingen etter en delay" (2026-12-05). Text alone is handed over at once;
+  // with files, the files are uploaded first (that wait is real and shows on the Send button), then
+  // the same. A send that fails stays in the list marked "Not sent", with Retry and Discard.
   const handleSend = async () => {
-    const trimmed = draft.trim();
-    // An attachment-only message (no text) is valid, same as Discord/Slack.
-    if ((!trimmed && attachments.items.length === 0) || !activeChannelId || sending || attachments.uploading) return;
+    const trimmed = draftRef.current.trim();
+    const hasFiles = attachments.items.length > 0;
+    if ((!trimmed && !hasFiles) || !activeChannelId || sending || attachments.uploading) return;
+    const channelId = activeChannelId;
+    const quotedMessageId = replyTarget?.id;
+    const author = myProfile ? { id: myProfile.id, name: myProfile.name, initials: myProfile.initials, color: myProfile.color } : null;
+    const clearComposer = () => {
+      setDraftText('');
+      delete chatDrafts[channelId];
+      setReplyTarget(null);
+    };
+
+    if (author && !hasFiles) {
+      clearComposer();
+      void postMessage(channelId, { body: trimmed, quotedMessageId, author });
+      jumpToBottom();
+      return;
+    }
+
     setSending(true);
     try {
       const uploaded = await attachments.uploadAll();
-      const sent = await postMessage(activeChannelId, { body: trimmed, quotedMessageId: replyTarget?.id, attachments: uploaded });
-      if (sent) {
-        // "Chat scroller ikke automatisk ned når jeg sender ny meld i DMs" (desktop, 2026-10-23): the
-        // message effect above does this too, but sending is the one moment it must not be missed.
-        jumpToBottom();
-        setDraft('');
-        if (activeChannelId) delete chatDrafts[activeChannelId];
-        setReplyTarget(null);
+      if (author) {
+        clearComposer();
         clearAttachments();
-      } else if (uploaded.length > 0) {
-        // The files are up but the message was refused. Saying nothing here used to be survivable
-        // with one small image; after waiting for six photos to upload it is not. What was
-        // uploaded is remembered, so pressing Send again does not send the files twice.
+        void postMessage(channelId, { body: trimmed, quotedMessageId, attachments: uploaded, author });
+        jumpToBottom();
+        return;
+      }
+      // No profile of my own to show the message under (the member list has not loaded): the old
+      // way, wait for the server.
+      const sent = await postMessage(channelId, { body: trimmed, quotedMessageId, attachments: uploaded });
+      if (sent) {
+        jumpToBottom();
+        clearComposer();
+        clearAttachments();
+      } else {
+        // What was uploaded is remembered, so pressing Send again does not send the files twice.
         attachments.setError('Could not send — try again');
       }
     } catch (err) {
@@ -545,16 +754,90 @@ export default function ChatPanel() {
     deleteMessage(activeChannelId, messageId);
   };
 
-  // A quoted original's authorId is resolved live against the active channel's own member list
-  // (the same "resolve by id, fall back if gone" convention this app's @-mentions already use) —
-  // the *body* is deliberately shown from the frozen quotedBodySnapshot, but the author's display
-  // name/color can safely stay live since User rows aren't hard-deleted the way a message is.
-  const resolveAuthorName = (authorId: string | null) => (authorId ? membersById.get(authorId)?.name ?? 'Someone' : 'Someone');
-
   const handleToggleReaction = (messageId: string, emoji: string) => {
     if (!activeChannelId || !myProfile) return;
     toggleReaction(activeChannelId, messageId, emoji, myProfile);
   };
+
+  // What the message rows call, as one object that never changes, so a row is not re-rendered
+  // because the panel was (see MessageRun). Each entry goes through `latestRowActions`, which is
+  // pointed at this render's functions after every render — the rows always reach the current
+  // conversation and state without being handed new props.
+  const rowActionsNow: RowActions = {
+    holdStart: startMessageLongPress,
+    holdMove: moveMessageLongPress,
+    holdEnd: endMessageLongPress,
+    annotate: setAnnotating,
+    react: handleToggleReaction,
+    openThread: setActiveThreadRootId,
+    reply: (m) => setReplyTarget({ id: m.id, authorName: m.author?.name ?? 'Unknown', body: m.body }),
+    remove: handleDelete,
+    retry: (id) => {
+      if (activeChannelId) void retryMessage(activeChannelId, id);
+    },
+    discard: (id) => {
+      if (activeChannelId) discardFailedMessage(activeChannelId, id);
+    },
+  };
+  const latestRowActions = useRef(rowActionsNow);
+  useEffect(() => {
+    latestRowActions.current = rowActionsNow;
+  });
+  const rowActions = useMemo<RowActions>(
+    () => ({
+      holdStart: (id) => (e) => latestRowActions.current.holdStart(id)(e),
+      holdMove: (e) => latestRowActions.current.holdMove(e),
+      holdEnd: () => latestRowActions.current.holdEnd(),
+      annotate: (f) => latestRowActions.current.annotate(f),
+      react: (id, emoji) => latestRowActions.current.react(id, emoji),
+      openThread: (id) => latestRowActions.current.openThread(id),
+      reply: (m) => latestRowActions.current.reply(m),
+      remove: (id) => latestRowActions.current.remove(id),
+      retry: (id) => latestRowActions.current.retry(id),
+      discard: (id) => latestRowActions.current.discard(id),
+    }),
+    []
+  );
+  // The conversation itself. Built again only when a message, the held message, or who is in the
+  // conversation changes — not when the composer grows, the keyboard moves or someone starts typing.
+  const messageList = useMemo(
+    () =>
+      days.map((day, dayIdx) => (
+        <div
+          key={dayIdx}
+          className="space-y-3"
+          // Days above the last two are laid out and painted only when scrolled to. Opening a
+          // conversation for the first time on a phone measured at frames of 90–100ms with no script
+          // in them (2026-10-19) — the browser laying out and painting the whole history while the
+          // conversation slid in — when what you see is its last few messages. `auto` in the
+          // intrinsic size keeps each day's real height once it has been shown, so scrolling back up
+          // does not jump.
+          style={dayIdx < days.length - 2 ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 480px' } : undefined}
+        >
+          {/* A left-aligned label over a full-width hairline, matching the reference the user
+              pointed at. The previous centred pill floated in the middle of the column and read
+              as a chip rather than as a break in the conversation — a rule that spans the whole
+              width is what actually divides one day from the next. */}
+          <div className="pt-1">
+            <div className="text-[11px] md:text-[10px] font-medium text-neutral-500 mb-1.5">{day.label}</div>
+            <div className="h-px bg-neutral-800" />
+          </div>
+          {day.runs.map((run) => (
+            <MessageRun
+              key={run.messages[0].id}
+              messages={run.messages}
+              heldId={heldMessageId && run.messages.some((m) => m.id === heldMessageId) ? heldMessageId : null}
+              currentUserId={currentUserId}
+              members={membersById}
+              actions={rowActions}
+            />
+          ))}
+        </div>
+      )),
+    [days, heldMessageId, currentUserId, membersById, rowActions]
+  );
+
+  const sendDisabled = (!hasDraft && attachments.items.length === 0) || sending || attachments.uploading;
 
   if (!activeChannelId) {
     // Mobile with nothing picked never actually reaches this branch any more — app/page.tsx
@@ -654,120 +937,7 @@ export default function ChatPanel() {
             No messages yet {isDM ? `with ${activeChannelLabel}` : `in #${activeChannelLabel}`} — say hello.
           </p>
         )}
-        {days.map((day, dayIdx) => (
-          <div
-            key={dayIdx}
-            className="space-y-3"
-            // Days above the last two are laid out and painted only when scrolled to. Opening a
-            // conversation for the first time on a phone measured at frames of 90–100ms with no script
-            // in them (2026-10-19) — the browser laying out and painting the whole history while the
-            // conversation slid in — when what you see is its last few messages. `auto` in the
-            // intrinsic size keeps each day's real height once it has been shown, so scrolling back up
-            // does not jump.
-            style={dayIdx < days.length - 2 ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 480px' } : undefined}
-          >
-            {/* A left-aligned label over a full-width hairline, matching the reference the user
-                pointed at. The previous centred pill floated in the middle of the column and read
-                as a chip rather than as a break in the conversation — a rule that spans the whole
-                width is what actually divides one day from the next. */}
-            <div className="pt-1">
-              <div className="text-[11px] md:text-[10px] font-medium text-neutral-500 mb-1.5">{day.label}</div>
-              <div className="h-px bg-neutral-800" />
-            </div>
-            {day.runs.map((run, runIdx) => {
-              const first = run.messages[0];
-              return (
-                <div key={runIdx} className="space-y-0.5">
-                  <div
-                    className={`group relative flex items-start gap-2 px-2 rounded hover:bg-neutral-900/40 ${heldMessageId === first.id ? 'bg-neutral-900/40' : ''}`}
-                    onPointerDown={startMessageLongPress(first.id)}
-                    onPointerMove={moveMessageLongPress}
-                    onPointerUp={endMessageLongPress}
-                    onPointerLeave={endMessageLongPress}
-                  >
-                    {first.author ? (
-                      <span
-                        className="w-7 h-7 rounded-full text-[10px] font-bold flex items-center justify-center text-white shrink-0"
-                        style={{ backgroundColor: first.author.color }}
-                      >
-                        {first.author.initials}
-                      </span>
-                    ) : (
-                      <span className="w-7 h-7 rounded-full bg-neutral-800 shrink-0" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="text-[13px] md:text-[12px] font-semibold text-neutral-200">
-                          {first.author?.name ?? 'Unknown'}
-                          {first.authorId === currentUserId ? ' (you)' : ''}
-                        </span>
-                        <span className="text-[11px] md:text-[10px] text-neutral-500">{timeLabel(first.createdAt)}</span>
-                      </div>
-                      {first.quotedBodySnapshot && <QuotedPreview authorName={resolveAuthorName(first.quotedAuthorId)} body={first.quotedBodySnapshot} />}
-                      {first.body && <div className="text-[15px] md:text-[13px] text-neutral-200 break-words leading-snug select-text">{renderChatMessageBody(first.body)}</div>}
-                      <AttachmentGrid attachments={first.attachments} onAnnotate={setAnnotating} />
-                      <ReactionBar reactions={first.reactions} currentUserId={currentUserId} onToggle={(emoji) => handleToggleReaction(first.id, emoji)} />
-                      {first.threadReplyCount > 0 && (
-                        <button
-                          onClick={() => setActiveThreadRootId(first.id)}
-                          className="mt-0.5 flex items-center gap-1 text-[12px] md:text-[11px] text-blue-400 hover:text-blue-300 cursor-pointer"
-                        >
-                          <MessagesSquare className="w-3 h-3" />
-                          {first.threadReplyCount} {first.threadReplyCount === 1 ? 'reply' : 'replies'}
-                        </button>
-                      )}
-                    </div>
-                    <MessageActions
-                      isOwn={first.authorId === currentUserId}
-                      onReply={() => setReplyTarget({ id: first.id, authorName: first.author?.name ?? 'Unknown', body: first.body })}
-                      onDelete={() => handleDelete(first.id)}
-                      onOpenThread={() => setActiveThreadRootId(first.id)}
-                      onReact={(emoji) => handleToggleReaction(first.id, emoji)}
-                      forceVisible={heldMessageId === first.id}
-                    />
-                  </div>
-                  {run.messages.slice(1).map((m) => (
-                    <div
-                      key={m.id}
-                      className={`group relative flex items-start gap-2 px-2 rounded hover:bg-neutral-900/40 ${heldMessageId === m.id ? 'bg-neutral-900/40' : ''}`}
-                      onPointerDown={startMessageLongPress(m.id)}
-                      onPointerMove={moveMessageLongPress}
-                      onPointerUp={endMessageLongPress}
-                      onPointerLeave={endMessageLongPress}
-                    >
-                      <span className="w-7 shrink-0 text-right text-[9px] text-neutral-600 opacity-0 group-hover:opacity-100 transition pt-0.5">
-                        {timeLabel(m.createdAt)}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        {m.quotedBodySnapshot && <QuotedPreview authorName={resolveAuthorName(m.quotedAuthorId)} body={m.quotedBodySnapshot} />}
-                        {m.body && <div className="text-[15px] md:text-[13px] text-neutral-200 break-words leading-snug select-text">{renderChatMessageBody(m.body)}</div>}
-                        <AttachmentGrid attachments={m.attachments} onAnnotate={setAnnotating} />
-                        <ReactionBar reactions={m.reactions} currentUserId={currentUserId} onToggle={(emoji) => handleToggleReaction(m.id, emoji)} />
-                        {m.threadReplyCount > 0 && (
-                          <button
-                            onClick={() => setActiveThreadRootId(m.id)}
-                            className="mt-0.5 flex items-center gap-1 text-[12px] md:text-[11px] text-blue-400 hover:text-blue-300 cursor-pointer"
-                          >
-                            <MessagesSquare className="w-3 h-3" />
-                            {m.threadReplyCount} {m.threadReplyCount === 1 ? 'reply' : 'replies'}
-                          </button>
-                        )}
-                      </div>
-                      <MessageActions
-                        isOwn={m.authorId === currentUserId}
-                        onReply={() => setReplyTarget({ id: m.id, authorName: m.author?.name ?? 'Unknown', body: m.body })}
-                        onDelete={() => handleDelete(m.id)}
-                        onOpenThread={() => setActiveThreadRootId(m.id)}
-                        onReact={(emoji) => handleToggleReaction(m.id, emoji)}
-                        forceVisible={heldMessageId === m.id}
-                      />
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-        ))}
+        {messageList}
       </div>
       </div>
 
@@ -878,7 +1048,7 @@ export default function ChatPanel() {
                   // append is the fallback for the frame before the editor exists, which is the only
                   // case where the end of the message is the right answer anyway.
                   if (insertIntoComposer.current) insertIntoComposer.current(emoji);
-                  else handleDraftChange(draft + emoji);
+                  else setDraftText(draftRef.current + emoji);
                 }}
               />
             )}
@@ -909,7 +1079,9 @@ export default function ChatPanel() {
             `@[Label](task:uuid)` token. What it stores is unchanged — see lib/collab/chatDoc.ts for
             why the wire format stayed plain text. */}
         <ChatComposerInput
-          value={draft}
+          value={composerSeed.text}
+          resetToken={composerSeed.n}
+          focusRef={focusComposer}
           onChange={handleDraftChange}
           onSubmit={handleSend}
           placeholder={activeChannel ? `Message ${isDM ? activeChannelLabel : `#${activeChannel.name}`}` : 'Message...'}
@@ -921,11 +1093,27 @@ export default function ChatPanel() {
           insertRef={insertIntoComposer}
           onPasteFiles={addAttachments}
         />
+        {/* Pressing Send must not take the caret out of the composer: on a phone that closes the
+            keyboard, and it then has to come back up for the next message — "når jeg tar og sender,
+            så går liksom tastaturet ned" (2026-12-05). A press moves focus to what was pressed
+            unless its pointerdown/mousedown is cancelled, so both are; the click still arrives.
+            aria-disabled rather than disabled for the same reason: a press on a disabled button
+            takes focus away from the composer and gives it to nothing. */}
         <button
-          onClick={handleSend}
-          disabled={(!draft.trim() && attachments.items.length === 0) || sending || attachments.uploading}
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            // Whether the keyboard was up is read before anything changes, and put back if sending
+            // lost it anyway.
+            const typing = !!composerRef.current?.contains(document.activeElement);
+            void handleSend();
+            if (typing && !composerRef.current?.contains(document.activeElement)) focusComposer.current?.();
+          }}
+          aria-disabled={sendDisabled}
           title="Send"
-          className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center bg-blue-600 hover:bg-blue-500 disabled:opacity-30 disabled:cursor-not-allowed text-white cursor-pointer transition"
+          className={`shrink-0 w-7 h-7 rounded-lg flex items-center justify-center bg-blue-600 text-white transition ${
+            sendDisabled ? 'opacity-30 cursor-not-allowed' : 'hover:bg-blue-500 cursor-pointer'
+          }`}
         >
           <Send className="w-3.5 h-3.5" />
         </button>

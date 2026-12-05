@@ -805,6 +805,18 @@ html[data-theme='light'] .siqt-task-card {
   color: var(--color-neutral-500);
 }
 
+/* A chat message on its way to the server (components/ChatPanel.tsx MessageRun). A send that takes
+   the usual fraction of a second shows nothing at all; one that takes longer dims after 1.2 s, so
+   "still sending" is visible without every message flickering as it is confirmed. */
+@keyframes chat-message-pending {
+  to {
+    opacity: 0.55;
+  }
+}
+.chat-message-pending {
+  animation: chat-message-pending 0.2s ease 1.2s forwards;
+}
+
 /* Planner, touch: holding a day to create something (components/calendar/WeekRow.tsx).
 
    Third version. The first (a radial glow, a ring, a sweep of light) read as "old"/"harry"; the

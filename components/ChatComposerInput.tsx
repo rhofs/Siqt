@@ -32,9 +32,20 @@ export default function ChatComposerInput({
   getGroupMentions,
   maxHeight,
   insertRef,
+  focusRef,
+  resetToken,
   onPasteFiles,
 }: {
+  // What the editor should hold. The editor is the one typing goes into, so this is compared with
+  // what it already has and only applied when they differ — see the effect at the bottom.
   value: string;
+  // For a caller that does NOT feed every keystroke back as `value` (ChatPanel, so that typing does
+  // not re-render the conversation): `value` then only says what to reset to, and the same value
+  // twice in a row — cleared after one message, cleared again after the next — would not be seen as
+  // a change. A new token is a new instruction to make the editor hold `value`.
+  resetToken?: number;
+  // Filled with a function that puts the caret back in the editor.
+  focusRef?: React.MutableRefObject<(() => void) | null>;
   onChange: (text: string) => void;
   onSubmit: () => void;
   placeholder: string;
@@ -129,6 +140,14 @@ export default function ChatComposerInput({
     };
   }, [editor, insertRef]);
 
+  useEffect(() => {
+    if (!focusRef) return;
+    focusRef.current = editor ? () => editor.commands.focus() : null;
+    return () => {
+      focusRef.current = null;
+    };
+  }, [editor, focusRef]);
+
   // Reset when the caller clears or replaces the draft — sending a message, or switching
   // conversation. Guarded against echoing the editor's own updates back into it, which would move
   // the caret to the end on every keystroke.
@@ -136,7 +155,7 @@ export default function ChatComposerInput({
     if (!editor) return;
     if (chatDocToText(editor.getJSON()) === value) return;
     editor.commands.setContent(chatTextToDoc(value), { emitUpdate: false });
-  }, [value, editor]);
+  }, [value, resetToken, editor]);
 
   return (
     <div className="chat-composer flex-1 min-w-0 overflow-y-auto" style={{ maxHeight }}>

@@ -345,6 +345,10 @@ export default function ChatThreadPanel({
           onPasteFiles={addAttachments}
         />
         <button
+          // The press must not take the caret out of the composer — on a phone that closes the
+          // keyboard (see the same button in ChatPanel, 2026-12-05).
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={handleSend}
           disabled={(!draft.trim() && attachments.items.length === 0) || sending || attachments.uploading}
           title="Send"

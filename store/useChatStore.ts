@@ -71,6 +71,11 @@ export type ChatMessage = {
   // "server sends raw rows, client shapes them for display" split the day/run grouping above
   // already uses for messages themselves.
   reactions: ChatReaction[];
+  // Client-only, never from the server. `_pending`: shown the moment Send is pressed, before the
+  // server has it. `_failed`: the server refused it or could not be reached — it stays in the list
+  // with Retry and Discard rather than vanishing (see postMessage).
+  _pending?: boolean;
+  _failed?: boolean;
 };
 
 // What postMessage/postThreadReply accept for each pending image or file — already-uploaded (POST
@@ -161,10 +166,16 @@ interface ChatStore {
   // appear; the wait is real, but claiming the conversation is empty while waiting is the part that
   // actually looked broken.
   loadedChannelIds: string[];
+  // With `author` (the sender's own profile) the message is put in the list at once, marked
+  // `_pending`, and the request follows — what ChatPanel does. Without it (redo) it appears when the
+  // server answers, as before.
   postMessage: (
     channelId: string,
-    opts: { id?: string; body: string; quotedMessageId?: string; attachments?: PendingChatAttachment[] }
+    opts: { id?: string; body: string; quotedMessageId?: string; attachments?: PendingChatAttachment[]; author?: ChatMessage['author'] }
   ) => Promise<ChatMessage | null>;
+  // A message that failed to send: try again, or take it out of the list.
+  retryMessage: (channelId: string, messageId: string) => Promise<void>;
+  discardFailedMessage: (channelId: string, messageId: string) => void;
   // Hard delete (v1 decision, no soft-delete/Trash for individual messages) — mirrors
   // deleteDocComment's own shape: no history push of its own, it's purely the undo *target*
   // postMessage's own history entry calls. A direct user-initiated delete isn't itself
@@ -202,8 +213,108 @@ function bumpDmRecency(dms: ChatChannel[], channelId: string, at: string): ChatC
 
 // Opening a channel (fetchMessages) is also the mark-as-read trigger server-side — zero the badge
 // locally right away instead of waiting for the next poll to pick up the server's own update.
+// The same array back when there is nothing to zero: every fetch of an open conversation runs this,
+// and a new array each time re-rendered everything that lists conversations (the page itself among
+// them) once per message sent or received.
 function zeroUnread(channels: ChatChannel[], channelId: string): ChatChannel[] {
+  if (!channels.some((c) => c.id === channelId && c.unreadCount)) return channels;
   return channels.map((c) => (c.id === channelId ? { ...c, unreadCount: 0 } : c));
+}
+
+// ---- Sending, made to feel immediate (2026-12-05) -------------------------------------------------
+// "når jeg tar og sender, så går liksom tastaturet ned. Og så sender den meldingen etter en delay …
+// alt føles veldig hakkete" (Android app, a DM). The message used to appear only when the server had
+// answered, and every fetch replaced every message object, so the whole history re-rendered for each
+// message sent or received. Three pieces here:
+//   - postMessage puts the message in the list at once (`_pending`) under an id chosen here, and
+//     the server stores it under that same id, so the row never changes key;
+//   - sends in one conversation go out one at a time, in the order they were written;
+//   - mergeFetched keeps the object already in the list for a message that has not changed, so
+//     components that take a message (ChatPanel's memoised runs) skip it.
+
+// crypto.randomUUID needs a secure context; the local test instance is plain http.
+function newMessageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.map((x) => x.toString(16).padStart(2, '0'));
+  return `${h.slice(0, 4).join('')}-${h.slice(4, 6).join('')}-${h.slice(6, 8).join('')}-${h.slice(8, 10).join('')}-${h.slice(10).join('')}`;
+}
+
+type SendPayload = { id: string; body: string; quotedMessageId?: string; attachments?: PendingChatAttachment[] };
+// What to send again for a message that failed, by message id.
+const unsentPayloads = new Map<string, SendPayload>();
+// The tail of each conversation's send queue.
+const sendQueues = new Map<string, Promise<unknown>>();
+
+async function sendToServer(channelId: string, payload: SendPayload): Promise<ChatMessage | null> {
+  const run = async (): Promise<ChatMessage | null> => {
+    try {
+      const res = await fetch(`/api/channels/${channelId}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return res.ok ? ((await res.json()) as ChatMessage) : null;
+    } catch {
+      return null;
+    }
+  };
+  const queued = (sendQueues.get(channelId) ?? Promise.resolve()).then(run, run);
+  sendQueues.set(channelId, queued);
+  return queued;
+}
+
+// Whether two copies of a message would render the same. Field by field rather than JSON.stringify:
+// this runs for every message of the conversation on every fetch.
+function sameMessage(a: ChatMessage, b: ChatMessage): boolean {
+  if (
+    a.body !== b.body ||
+    a.createdAt !== b.createdAt ||
+    a.authorId !== b.authorId ||
+    a.threadReplyCount !== b.threadReplyCount ||
+    a.quotedMessageId !== b.quotedMessageId ||
+    a.quotedBodySnapshot !== b.quotedBodySnapshot ||
+    a.quotedAuthorId !== b.quotedAuthorId ||
+    a.author?.name !== b.author?.name ||
+    a.author?.color !== b.author?.color ||
+    a.author?.initials !== b.author?.initials ||
+    a.attachments.length !== b.attachments.length ||
+    a.reactions.length !== b.reactions.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.attachments.length; i++) {
+    if (a.attachments[i].id !== b.attachments[i].id || a.attachments[i].url !== b.attachments[i].url) return false;
+  }
+  for (let i = 0; i < a.reactions.length; i++) {
+    if (a.reactions[i].id !== b.reactions[i].id || a.reactions[i].emoji !== b.reactions[i].emoji || a.reactions[i].userId !== b.reactions[i].userId) return false;
+  }
+  return true;
+}
+
+// The server's list, with (a) the object already held for every message that has not changed, and
+// (b) this device's own messages the server does not have yet — still on their way, or failed —
+// kept at the end. Returns `current` itself when nothing changed at all. Exported for its test.
+export function mergeFetched(current: ChatMessage[], fetched: ChatMessage[]): ChatMessage[] {
+  const held = new Map(current.map((m) => [m.id, m]));
+  const fetchedIds = new Set(fetched.map((m) => m.id));
+  const merged = fetched.map((m) => {
+    const old = held.get(m.id);
+    return old && !old._pending && !old._failed && sameMessage(old, m) ? old : m;
+  });
+  for (const m of current) if ((m._pending || m._failed) && !fetchedIds.has(m.id)) merged.push(m);
+  return merged.length === current.length && merged.every((m, i) => m === current[i]) ? current : merged;
+}
+
+// For lists that are polled (DMs, channels): the list already held when the fetched one says the same.
+function unlessSame<T>(current: T, fetched: T): T {
+  try {
+    return JSON.stringify(current) === JSON.stringify(fetched) ? current : fetched;
+  } catch {
+    return fetched;
+  }
 }
 
 // While a screen is sliding (opening or closing a conversation, a push to or from Home/Office), fetched
@@ -244,6 +355,9 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!res.ok) return;
     const channels = await res.json();
     await afterHold();
+    // Polled every 30 s: nothing is set when nothing changed, so nothing re-renders.
+    const held = get().channelsByWorkspace[workspaceId];
+    if (held && unlessSame(held, channels) === held) return;
     set((state) => ({ channelsByWorkspace: { ...state.channelsByWorkspace, [workspaceId]: channels } }));
   },
 
@@ -302,6 +416,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     if (!res.ok) return;
     const dms = await res.json();
     await afterHold();
+    if (unlessSame(get().dms, dms) !== dms) return;
     set({ dms });
   },
 
@@ -405,48 +520,127 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     // Not held when this conversation has nothing on screen yet: its first messages are what the
     // slide is bringing in, and an empty pane is worse than one frame of work.
     if (get().loadedChannelIds.includes(channelId)) await afterHold();
-    set((state) => ({
-      messagesByChannel: { ...state.messagesByChannel, [channelId]: messages },
-      loadedChannelIds: state.loadedChannelIds.includes(channelId)
-        ? state.loadedChannelIds
-        : [...state.loadedChannelIds, channelId],
+    set((state) => {
+      const current = state.messagesByChannel[channelId];
+      const merged = current ? mergeFetched(current, messages) : messages;
+      const loaded = state.loadedChannelIds.includes(channelId);
       // A peek leaves the badges exactly as they were, matching what the server did (or rather,
       // did not do). Zeroing locally while the server still considers them unread would clear the
       // badge until the next poll put it straight back — a flicker rather than a fix.
-      ...(peek
-        ? {}
-        : {
-            dms: zeroUnread(state.dms, channelId),
-            channelsByWorkspace: Object.fromEntries(
-              Object.entries(state.channelsByWorkspace).map(([wsId, channels]) => [wsId, zeroUnread(channels, channelId)])
-            ),
-          }),
-    }));
+      const dms = peek ? state.dms : zeroUnread(state.dms, channelId);
+      let channelsByWorkspace = state.channelsByWorkspace;
+      if (!peek) {
+        for (const [wsId, channels] of Object.entries(state.channelsByWorkspace)) {
+          const zeroed = zeroUnread(channels, channelId);
+          if (zeroed !== channels) channelsByWorkspace = { ...channelsByWorkspace, [wsId]: zeroed };
+        }
+      }
+      // Nothing new at all (the fetch that follows your own message, a 30 s backstop): the state
+      // object itself is returned, and zustand then notifies nobody.
+      if (merged === current && loaded && dms === state.dms && channelsByWorkspace === state.channelsByWorkspace) return state;
+      return {
+        messagesByChannel: merged === current ? state.messagesByChannel : { ...state.messagesByChannel, [channelId]: merged },
+        loadedChannelIds: loaded ? state.loadedChannelIds : [...state.loadedChannelIds, channelId],
+        dms,
+        channelsByWorkspace,
+      };
+    });
   },
 
   postMessage: async (channelId, opts) => {
-    const res = await fetch(`/api/channels/${channelId}/messages`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(opts),
+    const { author, ...rest } = opts;
+    const payload: SendPayload = { ...rest, id: rest.id ?? newMessageId() };
+    if (author) {
+      // On screen now, under the id the server will store it with. The quote is filled in from the
+      // message being replied to, as the server does from its own copy.
+      const quoted = payload.quotedMessageId ? (get().messagesByChannel[channelId] || []).find((m) => m.id === payload.quotedMessageId) : undefined;
+      const local: ChatMessage = {
+        id: payload.id,
+        channelId,
+        authorId: author.id,
+        author,
+        body: payload.body,
+        createdAt: new Date().toISOString(),
+        quotedMessageId: quoted?.id ?? null,
+        quotedBodySnapshot: quoted?.body ?? null,
+        quotedAuthorId: quoted?.authorId ?? null,
+        threadRootId: null,
+        threadReplyCount: 0,
+        attachments: (payload.attachments ?? []).map((a, i) => ({
+          id: `local:${payload.id}:${i}`,
+          url: a.url,
+          kind: a.kind ?? 'image',
+          fileName: a.fileName ?? null,
+          byteSize: a.byteSize ?? null,
+        })),
+        reactions: [],
+        _pending: true,
+      };
+      unsentPayloads.set(payload.id, payload);
+      set((state) => ({
+        messagesByChannel: { ...state.messagesByChannel, [channelId]: [...(state.messagesByChannel[channelId] || []), local] },
+        dms: bumpDmRecency(state.dms, channelId, local.createdAt),
+      }));
+    }
+
+    const message = await sendToServer(channelId, payload);
+    if (!message) {
+      // Still in the list, marked, with Retry and Discard — the text is not lost and not silently gone.
+      if (author) {
+        set((state) => ({
+          messagesByChannel: {
+            ...state.messagesByChannel,
+            [channelId]: (state.messagesByChannel[channelId] || []).map((m) => (m.id === payload.id ? { ...m, _pending: false, _failed: true } : m)),
+          },
+        }));
+      }
+      return null;
+    }
+    unsentPayloads.delete(payload.id);
+    set((state) => {
+      const list = state.messagesByChannel[channelId] || [];
+      const at = list.findIndex((m) => m.id === message.id);
+      // Already replaced by a fetch that saw it first: keep that object. Otherwise the server's
+      // copy takes the optimistic one's place (same id, so the row stays), or is added.
+      const held = at >= 0 ? list[at] : undefined;
+      if (held && !held._pending && !held._failed) return state;
+      return {
+        messagesByChannel: {
+          ...state.messagesByChannel,
+          [channelId]: at >= 0 ? list.map((m, i) => (i === at ? message : m)) : [...list, message],
+        },
+        dms: author ? state.dms : bumpDmRecency(state.dms, channelId, message.createdAt),
+      };
     });
-    if (!res.ok) return null;
-    const message = await res.json();
-    set((state) => ({
-      messagesByChannel: {
-        ...state.messagesByChannel,
-        [channelId]: [...(state.messagesByChannel[channelId] || []), message],
-      },
-      dms: bumpDmRecency(state.dms, channelId, message.createdAt),
-    }));
     useHistoryStore.getState().push({
       label: 'Send message',
       undo: () => get().deleteMessage(channelId, message.id),
       redo: async () => {
-        await get().postMessage(channelId, { ...opts, id: message.id });
+        await get().postMessage(channelId, { ...rest, id: message.id });
       },
     });
     return message;
+  },
+
+  retryMessage: async (channelId, messageId) => {
+    const payload = unsentPayloads.get(messageId);
+    const held = (get().messagesByChannel[channelId] || []).find((m) => m.id === messageId);
+    if (!payload || !held?._failed) return;
+    // Out of the list and sent again as a new attempt, so it lands at the end, where it is being
+    // sent now. With the same id: if the first attempt did reach the server after all, the server
+    // answers with the message it already has instead of storing a second.
+    unsentPayloads.delete(messageId);
+    set((state) => ({
+      messagesByChannel: { ...state.messagesByChannel, [channelId]: (state.messagesByChannel[channelId] || []).filter((m) => m.id !== messageId) },
+    }));
+    await get().postMessage(channelId, { ...payload, author: held.author });
+  },
+
+  discardFailedMessage: (channelId, messageId) => {
+    unsentPayloads.delete(messageId);
+    set((state) => ({
+      messagesByChannel: { ...state.messagesByChannel, [channelId]: (state.messagesByChannel[channelId] || []).filter((m) => m.id !== messageId) },
+    }));
   },
 
   deleteMessage: async (channelId, messageId, threadRootId) => {

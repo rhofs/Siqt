@@ -2,19 +2,14 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentUserId } from '@/lib/auth/session';
 import { ensureDocAccess, ensureSpaceAccess } from '@/lib/auth/resourceAccess';
+import { COPY_SUFFIX, COPY_TX_OPTIONS, copyDocTree, finishDocs, newCopyRun } from '@/lib/duplicate';
 
 // Duplicate a Doc, with `targetSpaceId` doubling as paste-into-another-Space — same shape as the
 // Task and List duplicate routes.
 //
-// Copies content, presentation, and the whole subpage tree. Two things deliberately don't come
-// along:
-//
-// - `ydoc`, the Yjs collaborative-editing state. It encodes a document's own edit history and
-//   client identities; cloning those bytes into a second document means two docs sharing one
-//   history, which is genuinely undefined behavior for CRDT sync. Leaving it null makes the copy
-//   initialise fresh from `content` on first open, which is exactly what a new document does.
-// - Comments, since they're a conversation about the original.
-const COPY_SUFFIX = ' (copy)';
+// What comes along is decided in lib/duplicate.ts (shared with the Folder, List and Task copies):
+// content with its formatting (through a fresh Yjs state, never the original's edit history),
+// presentation, subpages, and Lists the doc owns. Comments stay behind.
 
 const DOC_FIELDS = {
   id: true, title: true, content: true, color: true, textColor: true, order: true,
@@ -43,38 +38,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const movedSpace = targetSpaceId !== source.spaceId;
 
   const created = await prisma.$transaction(async (tx) => {
-    const copyDoc = async (node: typeof source, parentId: string | null, title: string) => {
-      const copy = await tx.doc.create({
-        data: {
-          title,
-          content: node.content,
-          color: node.color,
-          textColor: node.textColor,
-          order: node.order,
-          coverImageUrl: node.coverImageUrl,
-          subtitle: node.subtitle,
-          pageWidth: node.pageWidth,
-          showLastModified: node.showLastModified,
-          spaceId: targetSpaceId,
-          folderId: movedSpace ? null : node.folderId,
-          boardFolderId: movedSpace ? null : node.boardFolderId,
-          // A duplicate is always a standalone doc, never re-attached to the original's task.
-          taskId: null,
-          parentId,
-          // The person doing the duplicating owns the copy; contributors start empty, since
-          // they're a record of who edited the original.
-          ownerId: userId,
-          contributorIdsJson: '[]',
-        },
-      });
-
-      const children = await tx.doc.findMany({ where: { parentId: node.id, deletedAt: null }, select: DOC_FIELDS });
-      for (const child of children) await copyDoc(child, copy.id, child.title);
-      return copy;
-    };
-
-    return copyDoc(source, movedSpace ? null : source.parentId, `${source.title}${COPY_SUFFIX}`);
-  });
+    const run = newCopyRun(userId);
+    const doc = await copyDocTree(tx, run, id, {
+      spaceId: targetSpaceId,
+      folderId: movedSpace ? null : source.folderId,
+      boardFolderId: movedSpace ? null : source.boardFolderId,
+      parentId: movedSpace ? null : source.parentId,
+      // A duplicate is always a standalone doc, never re-attached to the original's task.
+      taskId: null,
+      title: `${source.title}${COPY_SUFFIX}`,
+    });
+    await finishDocs(tx, run);
+    return tx.doc.findUniqueOrThrow({ where: { id: doc.id }, omit: { ydoc: true } });
+  }, COPY_TX_OPTIONS);
 
   return NextResponse.json(created);
 }

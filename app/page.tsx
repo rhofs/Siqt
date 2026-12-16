@@ -728,6 +728,7 @@ function PageContent() {
     duplicateTask,
     duplicateList,
     duplicateSpaceDoc,
+    duplicateFolder,
     createRoom,
     updateRoom,
     deleteRoom,
@@ -8741,6 +8742,15 @@ function PageContent() {
               className="w-full text-left px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800/60 cursor-pointer flex items-center gap-2"
             >
               <Pencil className="w-3.5 h-3.5" /> Rename
+            </button>
+            <button
+              onClick={() => {
+                duplicateFolder(folderMenu.folder.id);
+                setFolderMenu(null);
+              }}
+              className="w-full text-left px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800/60 cursor-pointer flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5" /> Duplicate
             </button>
             {canManageCurrentWorkspace && (
               <button

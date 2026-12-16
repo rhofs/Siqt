@@ -14750,3 +14750,41 @@ panel rendering of the new lines, the full-screen preview in a browser.
   on open. The real fix is paging/windowing the history (and an incremental fetch) — not built, not
   yet discussed with Robin. Thread replies are still not optimistic.
 - On Android, Enter sends (ProseMirror's Android Enter workaround calls handleKeyDown); unchanged.
+
+### 2026-12-16 — duplicate a Folder with everything in it; one shared copier for every duplicate
+
+- **Asked:** "Kan vi fikse så det også går an å duplisere mapper, som da dupliserer alt som er inni,
+  tasks, docs etc?" Folders had no Duplicate; Lists, Docs and Tasks did, each with its own copy code.
+- **Built:** `lib/duplicate.ts` (`copyFolderTree`, `copyList`, `copyDocTree`, `copyTaskTree`,
+  `finishDocs`) used by all four routes: new `POST /api/folders/[id]/duplicate`, and the existing
+  `lists|docs|tasks/[id]/duplicate` rewritten onto it. Store `duplicateFolder`; "Duplicate" in the
+  folder right-click / long-press menu (app/page.tsx). Copy lands last at the same level, named
+  "<name> (copy)"; contents keep their names. Interactive transaction with a 60 s timeout
+  (`COPY_TX_OPTIONS`; Prisma's default 5 s would abort a big folder).
+- **What a copy brings (decided once, in lib/duplicate.ts):** sub-folders (not trashed), Lists (not
+  trashed/archived) with settings, view config, own statuses, **own custom fields** (task values and
+  visibleColumns/columnWidths/sort repointed by id-replace — ids are UUIDs), live tasks with
+  subtask order, assignees, own subtask statuses, **attachments** (rows only; files shared — safe
+  because attachment files are never unlinked), **description doc**, the task's **Documents**;
+  Docs (not trashed/archived) with subpages and the Lists a Doc owns (`List.docId`), with
+  `taskListEmbed` blocks repointed to the copies — also embeds of any other List copied in the same
+  run (doc content is written last, in `finishDocs`, for that reason).
+- **Behaviour changes to the old duplicates, on purpose:** (1) **Doc duplicate used to lose all
+  formatting** — it dropped `ydoc` and let the copy start from `content`, which is the plain-text
+  mirror, so headings/lists/pictures became bare paragraphs. Now content goes ydoc → ProseMirror JSON
+  → fresh Yjs state (`contentFromJSON`), still never sharing edit history. (2) Task and List
+  duplicates now also bring attachments, description doc, task Documents and list-scoped fields;
+  before, a copied task's values for a list-only field pointed at the original List's field. (3) A
+  duplicated List is now placed last at its sidebar level (`nextSidebarOrderTx`) instead of
+  max-order-of-all-lists-in-the-Space + 1. Doc duplicate response no longer carries `ydoc`.
+- **Not copied:** comments, activity, chat channels, Google sync rows, trashed things, archived
+  Lists/Docs inside a folder (archived *subtasks* still come along on a single-task duplicate, as
+  before). Mentions inside copied docs still point at the original tasks.
+- **Tested** on the local test instance (scratchpad script, 28 checks, all pass): folder with a
+  sub-folder, a trashed sub-folder, a List with own status + own field + view config + archived and
+  trashed tasks + ordered subtasks + attachment + rich description doc + task doc, an archived List,
+  a Doc with heading/bullet list/two task-list embeds (one owned List, one List in the sub-folder) and
+  a subpage. Plus the Doc/List/Task duplicates through the shared code, and 401 unauthenticated.
+  The 71 ms copy was a small tree. **Not tested in a browser** (no browser here): the menu item and the
+  sidebar showing the copy after the refetch; not tested on a large real folder.
+- No migration, so no backup was taken.

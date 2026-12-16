@@ -560,6 +560,8 @@ interface TaskStore {
   createTaskSeries: (taskId: string, opts: { count: number; shiftDays: number; titles: string[] }) => Promise<string | null>;
   duplicateList: (listId: string, targetSpaceId?: string) => Promise<void>;
   duplicateSpaceDoc: (docId: string, targetSpaceId?: string) => Promise<void>;
+  // A Folder with everything in it: sub-folders, Lists and their tasks, Docs (lib/duplicate.ts).
+  duplicateFolder: (folderId: string) => Promise<void>;
   deleteUser: (userId: string) => Promise<void>;
 
   // Office "rooms" — purely organizational/visual grouping of team members, unrelated to the
@@ -2119,6 +2121,12 @@ export const useTaskStore = create<TaskStore>((set, get) => {
       });
       if (!res.ok) return;
       await get().refetchWorkspaces();
+    },
+
+    duplicateFolder: async (folderId) => {
+      const res = await fetch(`/api/folders/${folderId}/duplicate`, { method: 'POST' }).catch(() => null);
+      if (!res?.ok) return;
+      await Promise.all([get().refetchWorkspaces(), get().refetchTasks()]);
     },
 
     markOnboarded: async (userId) => {

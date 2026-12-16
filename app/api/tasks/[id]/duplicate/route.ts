@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma, publicUserSelect } from '@/lib/prisma';
-import { copyTaskStatuses } from '@/lib/statusSets';
+import { COPY_SUFFIX, COPY_TX_OPTIONS, copyTaskTree, finishDocs, newCopyRun } from '@/lib/duplicate';
 import { getCurrentUserId } from '@/lib/auth/session';
 import { ensureTaskAccess, ensureListAccess } from '@/lib/auth/resourceAccess';
 import { syncTaskForAllRelevantUsers } from '@/lib/google/calendarSync';
@@ -14,29 +14,11 @@ import { reconcileParent, withChangedTasks } from '@/lib/autoCompleteParent';
 // subtask, each able to fail independently and leave a half-built tree behind; here the whole
 // thing is one transaction that either lands or doesn't.
 //
-// What comes along: title, description, status, priority, dates, assignees, custom field values,
-// privacy, and the full subtask tree. What doesn't: comments and the activity log (those describe
-// what happened to the *original*), attached docs, chat channels, and Google sync rows (the copy
-// earns its own on first sync). Archived/deleted state is dropped — a duplicate starts live.
-const COPY_SUFFIX = ' (copy)';
-
-type TaskNode = {
-  id: string;
-  title: string;
-  description: string | null;
-  status: string;
-  priority: number | null;
-  startDate: Date | null;
-  dueDate: Date | null;
-  calendarLane: number | null;
-  showInPlanner: boolean | null;
-  customFieldValues: string;
-  order: number;
-  isPrivate: boolean;
-  accessJson: string;
-  assignees: { id: string }[];
-};
-
+// What comes along is decided in lib/duplicate.ts (shared with the Folder, List and Doc copies):
+// fields, assignees, custom field values, privacy, attachments, the description doc, the task's
+// Documents and the full subtask tree. What doesn't: comments and the activity log (those describe
+// what happened to the *original*), chat channels, and Google sync rows (the copy earns its own on
+// first sync). Archived/deleted state is dropped — a duplicate starts live.
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const userId = await getCurrentUserId();
@@ -72,49 +54,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const rename = body.keepName === true ? source.title : `${source.title}${COPY_SUFFIX}`;
 
   const created = await prisma.$transaction(async (tx) => {
-    const copyNode = async (node: TaskNode, listId: string, newParentId: string | null, title: string) => {
-      const copy = await tx.task.create({
-        data: {
-          title,
-          description: node.description,
-          status: node.status,
-          priority: node.priority,
-          startDate: node.startDate,
-          dueDate: node.dueDate,
-          calendarLane: node.calendarLane,
-          showInPlanner: node.showInPlanner,
-          customFieldValues: node.customFieldValues,
-          // Subtasks keep their place: "Det må ligge i akkurat samme rekkefølge som vi har satt opp,
-          // fordi det er et system." The children were read in no particular order and created
-          // without one, so a duplicated episode's checklist came out shuffled.
-          order: node.order,
-          isPrivate: node.isPrivate,
-          accessJson: node.accessJson,
-          listId,
-          parentId: newParentId,
-          assignees: { connect: node.assignees.map((a) => ({ id: a.id })) },
-        },
-      });
-      await copyTaskStatuses(tx, node.id, copy.id);
-
-      // Depth-first, one level at a time — the tree is shallow in practice (this app only ever
-      // shows one level of subtasks in the UI) and this keeps parent ids resolved before children
-      // need them.
-      const children = await tx.task.findMany({
-        where: { parentId: node.id, deletedAt: null },
-        orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
-        select: {
-          id: true, title: true, description: true, status: true, priority: true, startDate: true,
-          dueDate: true, calendarLane: true, showInPlanner: true, customFieldValues: true, isPrivate: true,
-          accessJson: true, order: true, assignees: { select: { id: true } },
-        },
-      });
-      for (const child of children) await copyNode(child, listId, copy.id, child.title);
-      return copy;
-    };
-
-    return copyNode(source as TaskNode, targetListId, parentId, rename);
-  });
+    const run = newCopyRun(userId);
+    const copy = await copyTaskTree(tx, run, id, { listId: targetListId, parentId, title: rename });
+    await finishDocs(tx, run);
+    return copy;
+  }, COPY_TX_OPTIONS);
 
   const full = await prisma.task.findUnique({ where: { id: created.id }, include: { assignees: { select: publicUserSelect } } });
 
